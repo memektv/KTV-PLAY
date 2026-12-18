@@ -1,0 +1,12 @@
+# Build output and local machine settings (local.properties holds the SDK path of this computer)
+build/
+app/build/
+app/.cxx/
+.gradle/
+.idea/
+*.iml
+local.properties
+*.apk
+*.aab
+*.jks
+*.keystore

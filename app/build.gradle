@@ -1,0 +1,45 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'pl.kamtv'
+    compileSdk 35
+    ndkVersion '28.2.13676358'
+
+    defaultConfig {
+        applicationId 'pl.kamtv'
+        minSdk 24
+        targetSdk 34
+        versionCode 39
+        versionName '0.7.0'
+        ndk { abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64' }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.debug
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    externalNativeBuild { cmake { path 'src/main/cpp/CMakeLists.txt'; version '3.22.1' } }
+    buildFeatures { buildConfig true }
+    lint { checkReleaseBuilds false; abortOnError false }
+    applicationVariants.all { v ->
+        v.outputs.all { outputFileName = "KamTV-${v.versionName}-${v.buildType.name}.apk" }
+    }
+}
+
+dependencies {
+    def m3 = '1.9.0'
+    implementation "androidx.media3:media3-exoplayer:$m3"
+    implementation "androidx.media3:media3-ui:$m3"
+    implementation "androidx.media3:media3-exoplayer-hls:$m3"
+    implementation "androidx.media3:media3-exoplayer-dash:$m3"
+    implementation "androidx.media3:media3-exoplayer-rtsp:$m3"
+    implementation "androidx.media3:media3-container:$m3"
+    implementation "androidx.media3:media3-decoder:$m3"
+    implementation 'org.jellyfin.media3:media3-ffmpeg-decoder:1.9.0+1'
+    implementation 'androidx.recyclerview:recyclerview:1.4.0'
+}

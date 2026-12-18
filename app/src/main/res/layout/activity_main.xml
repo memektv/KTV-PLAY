@@ -1,0 +1,261 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#000000">
+
+    <!-- Channel list (Kodi style): list left, preview + description right -->
+    <LinearLayout android:id="@+id/listScreen" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:background="@color/bg" android:orientation="vertical" android:paddingLeft="30dp"
+        android:paddingTop="20dp" android:paddingRight="30dp" android:paddingBottom="14dp" android:visibility="gone">
+
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical">
+            <TextView android:id="@+id/listTitle" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:textSize="15sp" android:textStyle="bold" />
+            <LinearLayout android:id="@+id/listTabs" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_marginLeft="14dp" android:orientation="horizontal" android:visibility="gone" />
+            <TextView android:id="@+id/listCount" android:layout_width="0dp" android:layout_height="wrap_content"
+                android:layout_marginLeft="10dp" android:layout_weight="1" android:textColor="@color/muted" android:textSize="11sp" />
+            <TextView android:id="@+id/listDate" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_marginRight="10dp" android:textColor="@color/muted" android:textSize="11sp" />
+            <TextView android:id="@+id/listClock" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:fontFamily="sans-serif-light" android:textSize="25sp" />
+        </LinearLayout>
+
+        <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_marginTop="10dp"
+            android:layout_weight="1" android:orientation="horizontal">
+
+            <FrameLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1.6"
+                android:background="@drawable/bg_panel" android:padding="5dp">
+                <androidx.recyclerview.widget.RecyclerView android:id="@+id/channels" android:layout_width="match_parent"
+                    android:layout_height="match_parent" android:scrollbars="none" android:descendantFocusability="afterDescendants" />
+                <TextView android:id="@+id/listEmpty" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:layout_gravity="center" android:textColor="@color/muted" android:textSize="14sp" />
+            </FrameLayout>
+
+            <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginLeft="14dp"
+                android:layout_weight="1" android:orientation="vertical">
+                <FrameLayout android:id="@+id/previewFrame" android:layout_width="match_parent" android:layout_height="190dp"
+                    android:background="@drawable/bg_panel">
+                    <TextView android:id="@+id/previewHint" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                        android:layout_gravity="center" android:gravity="center" android:text="Podgląd oglądanego kanału"
+                        android:textColor="#6B6B72" android:textSize="11sp" />
+                </FrameLayout>
+                <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_marginTop="10dp"
+                    android:layout_weight="1" android:background="@drawable/bg_panel" android:orientation="vertical"
+                    android:paddingLeft="13dp" android:paddingTop="11dp" android:paddingRight="13dp" android:paddingBottom="10dp">
+                    <TextView android:id="@+id/dChannel" android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:singleLine="true" android:textColor="@color/accent" android:textSize="11sp" android:textStyle="bold" />
+                    <TextView android:id="@+id/dTitle" android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:layout_marginTop="3dp" android:maxLines="2" android:ellipsize="end" android:textSize="15sp" android:textStyle="bold" />
+                    <TextView android:id="@+id/dTime" android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp" android:textColor="@color/muted" android:textSize="11sp" />
+                    <pl.kamtv.ProgressLine android:id="@+id/dProg" android:layout_width="match_parent" android:layout_height="3dp"
+                        android:layout_marginTop="6dp" />
+                    <TextView android:id="@+id/dDesc" android:layout_width="match_parent" android:layout_height="0dp"
+                        android:layout_marginTop="7dp" android:layout_weight="1" android:ellipsize="end"
+                        android:lineSpacingMultiplier="1.15" android:textColor="#D6D6DA" android:textSize="11sp" />
+                    <TextView android:id="@+id/dNext" android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp" android:singleLine="true" android:ellipsize="end" android:textColor="@color/muted" android:textSize="11sp" />
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+
+        <TextView android:id="@+id/listHint" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="9dp"
+            android:text="▲ ▼ kanał   ◀ ▶ strona   OK oglądaj   WSTECZ menu startowe"
+            android:textColor="@color/muted" android:textSize="11sp" />
+    </LinearLayout>
+
+    <!-- Start menu (MAG style tiles) -->
+    <LinearLayout android:id="@+id/menuScreen" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:background="@color/bg" android:orientation="vertical" android:paddingLeft="48dp" android:paddingTop="30dp"
+        android:paddingRight="48dp" android:paddingBottom="22dp">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical">
+            <ImageView android:layout_width="wrap_content" android:layout_height="42dp" android:adjustViewBounds="true"
+                android:contentDescription="KTV PLAY" android:src="@drawable/logo_wide" />
+            <Space android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1" />
+            <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:gravity="end" android:orientation="vertical">
+                <TextView android:id="@+id/menuClock" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:fontFamily="sans-serif-light" android:textSize="30sp" />
+                <TextView android:id="@+id/menuDate" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:textColor="@color/muted" android:textSize="11sp" />
+            </LinearLayout>
+        </LinearLayout>
+        <HorizontalScrollView android:id="@+id/tilesScroll" android:layout_width="match_parent" android:layout_height="0dp"
+            android:layout_weight="1" android:fillViewport="true" android:scrollbars="none" android:clipToPadding="false"
+            android:overScrollMode="never" android:focusable="false"
+            android:descendantFocusability="afterDescendants">
+            <LinearLayout android:id="@+id/tiles" android:layout_width="wrap_content" android:layout_height="match_parent"
+                android:gravity="center" android:orientation="horizontal" android:paddingStart="12dp" android:paddingEnd="12dp" />
+        </HorizontalScrollView>
+        <TextView android:id="@+id/menuHint" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:textColor="@color/muted" android:textSize="11sp" />
+    </LinearLayout>
+
+    <!-- Programme guide: details + preview on top, grid below -->
+    <LinearLayout android:id="@+id/epgScreen" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:background="@color/bg" android:orientation="vertical" android:paddingLeft="30dp"
+        android:paddingTop="18dp" android:paddingRight="30dp" android:paddingBottom="12dp" android:visibility="gone">
+
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical">
+            <TextView android:id="@+id/epgTitle" android:layout_width="0dp" android:layout_height="wrap_content"
+                android:layout_weight="1" android:textSize="15sp" android:textStyle="bold" />
+            <TextView android:id="@+id/epgDate" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_marginRight="10dp" android:textColor="@color/muted" android:textSize="11sp" />
+            <TextView android:id="@+id/epgClock" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:fontFamily="sans-serif-light" android:textSize="25sp" />
+        </LinearLayout>
+
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp"
+            android:background="@drawable/bg_panel" android:orientation="horizontal" android:padding="10dp">
+            <FrameLayout android:id="@+id/epgPreview" android:layout_width="208dp" android:layout_height="117dp"
+                android:background="#1C1C1F">
+                <TextView android:id="@+id/epgPreviewHint" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:layout_gravity="center" android:text="Podgląd" android:textColor="#6B6B72" android:textSize="11sp" />
+            </FrameLayout>
+            <LinearLayout android:layout_width="0dp" android:layout_height="117dp" android:layout_marginLeft="14dp"
+                android:layout_weight="1" android:orientation="vertical">
+                <TextView android:id="@+id/eChannel" android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:singleLine="true" android:textColor="@color/accent" android:textSize="11sp" android:textStyle="bold" />
+                <TextView android:id="@+id/eTitle" android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp" android:singleLine="true" android:ellipsize="end" android:textSize="16sp" android:textStyle="bold" />
+                <TextView android:id="@+id/eTime" android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:layout_marginTop="1dp" android:textColor="@color/muted" android:textSize="11sp" />
+                <FrameLayout android:layout_width="match_parent" android:layout_height="wrap_content">
+                    <pl.kamtv.ProgressLine android:id="@+id/eProg" android:layout_width="280dp" android:layout_height="3dp"
+                        android:layout_marginTop="5dp" />
+                    <TextView android:id="@+id/eTimer" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp" android:singleLine="true" android:textSize="11sp" android:textStyle="bold"
+                        android:visibility="gone" />
+                </FrameLayout>
+                <TextView android:id="@+id/eDesc" android:layout_width="match_parent" android:layout_height="0dp"
+                    android:layout_marginTop="5dp" android:layout_weight="1" android:ellipsize="end"
+                    android:lineSpacingMultiplier="1.1" android:textColor="#D6D6DA" android:textSize="11sp" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <pl.kamtv.EpgView android:id="@+id/epg" android:layout_width="match_parent" android:layout_height="0dp"
+            android:layout_marginTop="8dp" android:layout_weight="1" />
+
+        <TextView android:id="@+id/epgHint" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="7dp"
+            android:text="▲ ▼ kanał   ◀ ▶ program   OK przełącz na kanał   przytrzymaj OK: pełny opis   WSTECZ powrót"
+            android:textColor="@color/muted" android:textSize="11sp" />
+    </LinearLayout>
+
+    <!-- Video: fullscreen when watching, moved into previewFrame on the list -->
+    <androidx.media3.ui.PlayerView android:id="@+id/player" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:focusable="false" android:visibility="gone" app:resize_mode="fit" app:shutter_background_color="#000000"
+        app:surface_type="surface_view" app:use_controller="false" />
+
+    <View android:id="@+id/touchLayer" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:focusable="false" android:visibility="gone" />
+
+    <!-- Infobar -->
+    <LinearLayout android:id="@+id/infobar" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_gravity="bottom" android:background="@drawable/bg_infobar" android:orientation="vertical"
+        android:paddingLeft="30dp" android:paddingTop="44dp" android:paddingRight="30dp" android:paddingBottom="18dp"
+        android:visibility="gone">
+        <TextView android:id="@+id/ibName" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:fontFamily="sans-serif-light" android:singleLine="true" android:textSize="29sp" />
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp">
+            <FrameLayout android:layout_width="120dp" android:layout_height="72dp" android:background="@drawable/bg_picon">
+                <ImageView android:id="@+id/ibPicon" android:layout_width="114dp" android:layout_height="68dp"
+                    android:layout_gravity="center" android:scaleType="fitCenter" />
+            </FrameLayout>
+            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginLeft="20dp"
+                android:layout_weight="1" android:orientation="vertical">
+                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="bottom">
+                    <TextView android:id="@+id/ibTitle" android:layout_width="0dp" android:layout_height="wrap_content"
+                        android:layout_weight="1" android:ellipsize="end" android:singleLine="true" android:textSize="18sp" android:textStyle="bold" />
+                    <TextView android:id="@+id/ibTime" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                        android:layout_marginLeft="10dp" android:textColor="#C8C8CD" android:textSize="11sp" />
+                </LinearLayout>
+                <pl.kamtv.ProgressLine android:id="@+id/ibProg" android:layout_width="match_parent" android:layout_height="3dp"
+                    android:layout_marginTop="6dp" />
+                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="5dp" android:gravity="bottom">
+                    <TextView android:id="@+id/ibNext" android:layout_width="0dp" android:layout_height="wrap_content"
+                        android:layout_weight="1" android:ellipsize="end" android:singleLine="true" android:textColor="#C8C8CD" android:textSize="15sp" />
+                    <TextView android:id="@+id/ibNextTime" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                        android:layout_marginLeft="10dp" android:textColor="@color/muted" android:textSize="11sp" />
+                </LinearLayout>
+                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="7dp" android:gravity="center_vertical">
+                    <TextView android:id="@+id/tagRes" style="@style/Tag" />
+                    <TextView android:id="@+id/tagAudio" style="@style/Tag" />
+                    <TextView android:id="@+id/tagSubs" style="@style/Tag" />
+                    <TextView android:id="@+id/barHint" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:gravity="end"
+                        android:text="▲ lista   ◀ ▶ kanał   OK info   przytrzymaj OK: audio i napisy"
+                        android:textColor="@color/muted" android:textSize="10sp" />
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+
+
+    <!-- OK: extended info -->
+    <ScrollView android:id="@+id/infoPanel" android:layout_width="400dp" android:layout_height="match_parent"
+        android:layout_gravity="end" android:background="@drawable/bg_overlay" android:focusable="false" android:visibility="gone">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="22dp">
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical">
+                <FrameLayout android:layout_width="72dp" android:layout_height="44dp" android:background="@drawable/bg_picon">
+                    <ImageView android:id="@+id/inPicon" android:layout_width="68dp" android:layout_height="41dp"
+                        android:layout_gravity="center" android:scaleType="fitCenter" />
+                </FrameLayout>
+                <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginLeft="12dp"
+                    android:layout_weight="1" android:orientation="vertical">
+                    <TextView android:id="@+id/inChannel" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                        android:textColor="@color/accent" android:textSize="11sp" android:textStyle="bold" />
+                    <TextView android:id="@+id/inTitle" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                        android:textSize="16sp" android:textStyle="bold" />
+                </LinearLayout>
+            </LinearLayout>
+            <pl.kamtv.ProgressLine android:id="@+id/inProg" android:layout_width="match_parent" android:layout_height="3dp" android:layout_marginTop="12dp" />
+            <TextView android:id="@+id/inDesc" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="12dp" android:lineSpacingMultiplier="1.2" android:textColor="#D6D6DA" android:textSize="12sp" />
+            <TextView android:id="@+id/inNext" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="14dp" android:textColor="@color/muted" android:textSize="12sp" />
+            <TextView android:id="@+id/inTech" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="14dp" android:textColor="@color/muted" android:textSize="11sp" />
+            <TextView android:id="@+id/infoHint" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="16dp"
+                android:text="OK / WSTECZ zamknij   ·   przytrzymaj OK: audio i napisy" android:textColor="#6B6B72" android:textSize="10sp" />
+        </LinearLayout>
+    </ScrollView>
+
+    <!-- Long OK: audio and subtitles -->
+    <ScrollView android:id="@+id/trackPanel" android:layout_width="380dp" android:layout_height="match_parent"
+        android:layout_gravity="end" android:background="@drawable/bg_overlay" android:visibility="gone">
+        <LinearLayout android:id="@+id/trackList" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="vertical" android:padding="20dp" />
+    </ScrollView>
+
+    <!-- 12 h safety brake -->
+    <TextView android:id="@+id/clockChip" android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:layout_gravity="top|end" android:layout_marginTop="20dp" android:layout_marginRight="30dp"
+        android:background="@drawable/bg_chip" android:fontFamily="sans-serif-light" android:paddingLeft="13dp"
+        android:paddingTop="5dp" android:paddingRight="13dp" android:paddingBottom="5dp" android:textSize="24sp" android:visibility="gone" />
+
+    <FrameLayout android:id="@+id/brake" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:background="#99000000" android:clickable="true" android:visibility="gone">
+        <LinearLayout android:layout_width="440dp" android:layout_height="wrap_content" android:layout_gravity="center"
+            android:background="@drawable/bg_panel" android:gravity="center_horizontal" android:orientation="vertical" android:padding="26dp">
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Czy nadal oglądasz?"
+                android:textSize="22sp" android:textStyle="bold" />
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="10dp"
+                android:gravity="center" android:text="Stream działa od 12 godzin bez żadnej reakcji pilotem.\nZa chwilę go zatrzymam, żeby nie obciążać sieci."
+                android:textColor="#C8C8CD" android:textSize="13sp" />
+            <TextView android:id="@+id/brakeCount" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_marginTop="10dp" android:fontFamily="sans-serif-light" android:textColor="@color/accent" android:textSize="40sp" />
+            <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="12dp">
+                <Button android:id="@+id/brakeContinue" style="@style/Btn" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Oglądam dalej" />
+                <Button android:id="@+id/brakeStop" style="@style/Btn" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:layout_marginLeft="10dp" android:text="Zatrzymaj teraz" />
+            </LinearLayout>
+        </LinearLayout>
+    </FrameLayout>
+
+    <TextView android:id="@+id/msg" android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:layout_gravity="top|center_horizontal" android:layout_marginTop="24dp" android:background="@drawable/bg_chip"
+        android:paddingLeft="16dp" android:paddingTop="8dp" android:paddingRight="16dp" android:paddingBottom="8dp"
+        android:textSize="14sp" android:visibility="gone" />
+</FrameLayout>
