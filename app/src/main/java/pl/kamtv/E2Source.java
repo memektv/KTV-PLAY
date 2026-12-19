@@ -417,9 +417,29 @@ public class E2Source extends Source {
      * For an event already running the recording starts at once. Throws with the box's own message on refusal.
      */
     public void addTimer(Channel c, Channel.Epg e, boolean zap) throws Exception {
+        // The box renumbers its events when its guide is refreshed (new data from the broadcaster, an EPG
+        // import). A number I read an hour ago may be gone, so I ask for the event at that time once more.
+        int fresh = currentEventId(c, e);
+        if (fresh == 0) throw new IOException("Program w przewodniku dekodera się zmienił – otwórz przewodnik jeszcze raz i spróbuj ponownie.");
+        e.id = fresh;
         JSONObject r = new JSONObject(api("/api/timeraddbyeventid?sRef=" + enc(c.sref) + "&eventid=" + e.id
                 + "&justplay=" + (zap ? 1 : 0), 8000));
         if (!r.optBoolean("result", false)) throw new IOException(boxMessage(r.optString("message")));
+    }
+
+    /** The box's own number of the event on this channel that starts when mine does (0: it has none now). */
+    private int currentEventId(Channel c, Channel.Epg e) {
+        try {
+            JSONArray a = new JSONObject(api("/api/epgservice?sRef=" + enc(c.sref) + "&time=" + (e.begin + 1) + "&endTime=1", 8000))
+                    .getJSONArray("events");
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject o = a.getJSONObject(i);
+                if (o.optLong("begin_timestamp") == e.begin && o.optInt("id", 0) != 0) return o.optInt("id");
+            }
+        } catch (Exception ignored) {
+            return e.id;   // could not ask: the old number is still the best guess
+        }
+        return 0;
     }
 
     public void deleteTimer(Timer t) throws Exception {
@@ -427,11 +447,18 @@ public class E2Source extends Source {
         if (!r.optBoolean("result", false)) throw new IOException(boxMessage(r.optString("message")));
     }
 
+    /** Deletes a recording from the box's disk (the box removes its side files too). */
+    public void deleteRecording(String path) throws Exception {
+        JSONObject r = new JSONObject(api("/api/moviedelete?sRef=" + enc("1:0:0:0:0:0:0:0:0:0:" + path), 15000));
+        if (!r.optBoolean("result", false)) throw new IOException(boxMessage(r.optString("message")));
+    }
+
     /** The box answers in its own language (often English): the usual cases in Polish, the rest as it is. */
     private static String boxMessage(String m) {
         String l = m == null ? "" : m.toLowerCase(java.util.Locale.ROOT);
         if (l.contains("conflict")) return "Konflikt z innym nagraniem na dekoderze (za mało tunerów). " + m;
-        if (l.contains("event") && l.contains("not found")) return "Dekoder nie zna tej audycji w swoim przewodniku.";
+        if ((l.contains("event") && l.contains("not found")) || l.contains("nie znaleziono id"))
+            return "Dekoder nie zna tej audycji w swoim przewodniku (przewodnik się zmienił) – otwórz przewodnik jeszcze raz i spróbuj ponownie.";
         if (l.contains("no ") && (l.contains("hdd") || l.contains("disk") || l.contains("space"))) return "Dekoder nie ma dysku albo miejsca na nagranie. " + m;
         return m == null || m.isEmpty() ? "Dekoder odmówił" : m;
     }
@@ -447,8 +474,15 @@ public class E2Source extends Source {
      * Every recording the box has, newest first. The folders come from the box: its recording locations
      * (default, timer, instant, saved locations), its disks, and their subfolders a few levels down (the
      * user may make own folders). The timeshift folder is skipped. Nothing is kept on this device.
+     * I ask the box for up to 3 folders at a time, and after each round hand over what I have so far,
+     * so the list can show up before the last folder is read.
      */
-    public List<Rec> recordings() throws Exception {
+    public interface RecProgress { void partial(List<Rec> soFar, int foldersDone, int foldersKnown); }
+
+    /** Safety: a list this long is useless anyway, and it must not eat the device's memory. */
+    static final int MAX_RECORDINGS = 3000;
+
+    public List<Rec> recordings(RecProgress progress) throws Exception {
         java.util.LinkedHashSet<String> roots = new java.util.LinkedHashSet<>();
         java.util.Set<String> skip = new java.util.HashSet<>();
         try {
@@ -486,16 +520,27 @@ public class E2Source extends Source {
         java.util.Set<String> seen = new java.util.HashSet<>();
         for (String r : roots) if (!r.equals("/")) queue.add(new String[]{r, "0"});
         int listed = 0;
-        while (!queue.isEmpty() && listed < 60) {
-            String[] q = queue.poll();
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(3);
+        try {
+        while (!queue.isEmpty() && listed < 60 && found.size() < MAX_RECORDINGS) {
+            List<String[]> round = new ArrayList<>();
+            while (!queue.isEmpty() && round.size() < 3 && listed + round.size() < 60) {
+                String[] q = queue.poll();
+                if (skip.contains(q[0]) || !seen.add(q[0])) continue;
+                round.add(q);
+            }
+            if (round.isEmpty()) continue;
+            List<java.util.concurrent.Future<String>> asked = new ArrayList<>();
+            for (String[] q : round) asked.add(pool.submit(() -> api("/api/movielist?dirname=" + enc(q[0]), 15000)));
+            for (int k = 0; k < round.size(); k++) {
+            String[] q = round.get(k);
             String d = q[0];
-            if (skip.contains(d) || !seen.add(d)) continue;
             JSONObject l;
-            try { l = new JSONObject(api("/api/movielist?dirname=" + enc(d), 15000)); } catch (Exception e) { continue; }
+            try { l = new JSONObject(asked.get(k).get()); } catch (Exception e) { listed++; continue; }
             listed++;
             if (l.optString("directory").isEmpty()) continue;   // no such folder on the box
             JSONArray m = l.optJSONArray("movies");
-            for (int i = 0; m != null && i < m.length(); i++) {
+            for (int i = 0; m != null && i < m.length() && found.size() < MAX_RECORDINGS; i++) {
                 JSONObject o = m.getJSONObject(i);
                 Rec r = new Rec();
                 r.path = o.optString("filename");
@@ -517,7 +562,14 @@ public class E2Source extends Source {
                 if (n.isEmpty() || n.startsWith(".") || n.equals("lost+found") || n.equalsIgnoreCase("timeshift")) continue;
                 queue.add(new String[]{d + n + "/", String.valueOf(depth + 1)});
             }
+            }
+            if (progress != null && !queue.isEmpty() && listed < 60) {
+                List<Rec> soFar = new ArrayList<>(found.values());
+                Collections.sort(soFar, (x, y) -> Long.compare(y.begin, x.begin));
+                progress.partial(soFar, listed, Math.min(60, listed + queue.size()));
+            }
         }
+        } finally { pool.shutdownNow(); }
         List<Rec> out = new ArrayList<>(found.values());
         Collections.sort(out, (x, y) -> Long.compare(y.begin, x.begin));
         return out;

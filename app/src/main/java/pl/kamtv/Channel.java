@@ -34,6 +34,8 @@ public class Channel {
     /** Guide events loaded so far (sorted by start) and the time they cover. Main thread only. */
     public final List<Epg> events = new ArrayList<>();
     public long eventsFrom, eventsUntil;
+    /** When the guide events above were first asked for (elapsed ms); old ones are asked again. */
+    public long eventsAt;
     public boolean eventsLoading;
 
     public static class Epg {

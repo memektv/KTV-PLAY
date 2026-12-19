@@ -38,6 +38,7 @@ class RecUi {
         void tracks();        // the audio / subtitles menu
         void zoom();          // next picture size
         void exit();          // back to the list of recordings
+        String tech();        // codec, size and decoder of the picture ("" before it is known)
     }
 
     private static final int BAR = -1, PAUSE = 0, SUBS = 1, AUDIO = 2, ZOOM = 3;
@@ -51,7 +52,7 @@ class RecUi {
     private final SimpleDateFormat hm = new SimpleDateFormat("HH:mm", Locale.getDefault());
 
     final FrameLayout root;
-    private final TextView title, sub, endAt, length, tip;
+    private final TextView title, sub, tech, endAt, length, tip;
     private final Bar bar;
     private final ImageView[] buttons = new ImageView[4];
     private final View[] cells = new View[4];
@@ -81,8 +82,11 @@ class RecUi {
         title.setEllipsize(android.text.TextUtils.TruncateAt.END);
         sub = text(14, false, 0xFFD0D0D6);
         sub.setSingleLine(true);
+        tech = text(12, false, 0xFFA1A1A8);
+        tech.setSingleLine(true);
         top.addView(title);
         top.addView(sub);
+        top.addView(tech);
         root.addView(top, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
 
         // bottom: fade, bar, buttons, end time and length
@@ -218,6 +222,7 @@ class RecUi {
         endAt.setText(dur > 0 ? "Koniec o " + hm.format(new Date(System.currentTimeMillis() + Math.max(0, dur - pos))) : "");
         length.setText(dur > 0 ? time(dur) : "");
         bar.set(pos, dur);
+        tech.setText(host.tech());
         for (int i = 0; i < 4; i++) {
             boolean f = !touch && focus == i;
             GradientDrawable g = new GradientDrawable();

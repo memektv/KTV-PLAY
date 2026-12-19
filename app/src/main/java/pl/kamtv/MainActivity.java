@@ -162,6 +162,12 @@ public class MainActivity extends Activity implements ChannelAdapter.Listener {
     private final List<Channel> recRows = new ArrayList<>(), timRows = new ArrayList<>();
     private final List<E2Source.Timer> timers = new ArrayList<>();
     private boolean recLoaded, timLoaded;
+    // The recordings stay in memory (one list, replaced on each refresh) until another source is opened,
+    // so coming back to them shows the list at once while the box is asked again.
+    private String recFor;                 // the profile whose recordings recRows holds
+    private int recGen;                    // the newest refresh; older ones that come back late are dropped
+    private String recProgress = "";       // "folder 3 z 8" while the box is still read
+    private final java.util.Set<String> recDeleted = new java.util.HashSet<>();
     private int timerTicks, recZoom;
     /** The recording now playing (null on live TV) and its controls. */
     private Channel recPlaying;
@@ -222,6 +228,7 @@ public class MainActivity extends Activity implements ChannelAdapter.Listener {
             @Override public void tracks() { showTracks(); }
             @Override public void zoom() { nextZoom(); }
             @Override public void exit() { recExit(); }
+            @Override public String tech() { return videoTech(); }
         }, touchUi);
         root.addView(recUi.root, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         epg.setup(epgHost, picons);
@@ -1256,8 +1263,10 @@ public class MainActivity extends Activity implements ChannelAdapter.Listener {
                 updateCount();
                 refreshEpg();
                 if (cl instanceof E2Source) {
-                    recRows.clear(); timRows.clear(); timers.clear();
-                    recLoaded = timLoaded = false;
+                    if (!p.id.equals(recFor)) { recRows.clear(); recLoaded = false; recDeleted.clear(); }
+                    recFor = p.id;
+                    timRows.clear(); timers.clear();
+                    timLoaded = false;
                     reloadTimers();
                     h.removeCallbacks(timerTick);
                     h.postDelayed(timerTick, 30_000);
@@ -1461,7 +1470,7 @@ public class MainActivity extends Activity implements ChannelAdapter.Listener {
         if (!special() || !channels.isEmpty()) return;
         boolean rec = REC.equals(gid());
         listEmpty.setText(!searchQuery.isEmpty() ? "Nic nie pasuje do „" + search.getText().toString().trim() + "”"
-                : !(rec ? recLoaded : timLoaded) ? (rec ? "Ładowanie nagrań z dekodera…" : "Ładowanie zaplanowanych nagrań…")
+                : !(rec ? recLoaded : timLoaded) ? (rec ? "Ładowanie nagrań z dekodera…" + (recProgress.isEmpty() ? "" : " (" + recProgress + ")") : "Ładowanie zaplanowanych nagrań…")
                 : rec ? "Brak nagrań na dysku dekodera" : "Brak zaplanowanych nagrań – zaplanuj je w przewodniku (" + (touchUi ? "dotknij audycji" : "OK na audycji") + " → Nagrywaj)");
         listEmpty.setVisibility(View.VISIBLE);
         showDetailsEmpty();
@@ -1521,7 +1530,8 @@ public class MainActivity extends Activity implements ChannelAdapter.Listener {
     }
 
     private void updateCount() {
-        listCount.setText(channels.isEmpty() ? "" : (focused + 1) + " / " + channels.size());
+        String more = REC.equals(gid()) && !recProgress.isEmpty() ? "   ·   ładowanie, " + recProgress : "";
+        listCount.setText(channels.isEmpty() ? (more.isEmpty() ? "" : more.substring(7)) : (focused + 1) + " / " + channels.size() + more);
         updateGroupChip();
     }
 
@@ -1635,6 +1645,7 @@ public class MainActivity extends Activity implements ChannelAdapter.Listener {
     }
 
     @Override public void onLongPick(int pos) {
+        if (pos >= 0 && pos < channels.size() && channels.get(pos).file != null) { recMenu(channels.get(pos)); return; }
         if (special()) { onPick(pos); return; }
         showEpg(pos, LIST);
     }
@@ -1662,6 +1673,16 @@ public class MainActivity extends Activity implements ChannelAdapter.Listener {
         epgPreviewHint.setVisibility(streaming ? View.GONE : View.VISIBLE);
         if (streaming) placePlayerIn(epgPreview);
         else playerView.setVisibility(View.GONE);
+        // Guide data older than half an hour is asked for again: the box may have changed its programme
+        // (and the numbers of its events, which a recording needs).
+        long nowMs = SystemClock.elapsedRealtime();
+        for (Channel c : channels) {
+            if (!c.eventsLoading && c.eventsAt != 0 && nowMs - c.eventsAt > 30 * 60_000L) {
+                c.events.clear();
+                c.eventsUntil = 0;
+                c.eventsAt = 0;
+            }
+        }
         epg.show(channels, row, current);
         if (client instanceof E2Source) reloadTimers();
         boolean e2 = client instanceof E2Source;
@@ -1702,6 +1723,7 @@ public class MainActivity extends Activity implements ChannelAdapter.Listener {
             final long from = c.eventsUntil == 0 ? System.currentTimeMillis() / 1000 / 1800 * 1800 : c.eventsUntil;
             final int minutes = 6 * 60;
             c.eventsLoading = true;
+            if (c.eventsAt == 0) c.eventsAt = SystemClock.elapsedRealtime();
             epgIo.execute(() -> {
                 List<Channel.Epg> got;
                 try { got = cl.events(c, from, minutes); } catch (Throwable e) { got = null; }
@@ -1813,45 +1835,70 @@ public class MainActivity extends Activity implements ChannelAdapter.Listener {
         if (!(client instanceof E2Source)) return;
         final E2Source cl = (E2Source) client;
         final Profile p = profile;
+        final int gen = ++recGen;
         io.execute(() -> {
             List<E2Source.Rec> got = null;
             String err = null;
-            try { got = cl.recordings(); } catch (Throwable e) { err = e.getMessage(); KamLog.e("rec", "recordings list failed", e); }
+            try {
+                got = cl.recordings((soFar, done, known) -> h.post(() -> {
+                    if (profile != p || gen != recGen) return;
+                    recProgress = "folder " + done + " z " + known;
+                    // A first look while the rest is read: only grows the list, never empties what is shown.
+                    if (soFar.size() >= recRows.size() || !recLoaded) showRecordings(soFar, false, null);
+                }));
+            } catch (Throwable e) { err = e.getMessage(); KamLog.e("rec", "recordings list failed", e); }
             final List<E2Source.Rec> res = got;
             final String er = err;
             h.post(() -> {
-                if (profile != p) return;
-                recLoaded = true;
-                if (res != null) {
-                    recRows.clear();
-                    for (E2Source.Rec r : res) {
-                        Channel c = new Channel();
-                        c.sref = "rec:" + r.path;
-                        c.file = r.path;
-                        c.name = r.channel.isEmpty() ? "Nagranie" : r.channel;
-                        Channel live = liveByName(r.channel);
-                        if (live != null) c.picon = live.picon;
-                        Channel.Epg e = new Channel.Epg();
-                        e.title = r.title;
-                        e.begin = r.begin;
-                        e.duration = r.seconds;
-                        e.desc = r.desc;
-                        c.now = e;
-                        c.info = dayPrefixAlways(r.begin) + hm.format(new Date(r.begin * 1000))
-                                + (r.seconds > 0 ? "  ·  " + Math.max(1, r.seconds / 60) + " min" : "") + "   " + r.title;
-                        recRows.add(c);
-                    }
-                    KamLog.i("rec", res.size() + " recordings on the box");
-                }
-                if (REC.equals(gid())) {
-                    refilter(state == LIST && !search.hasFocus());
-                    if (er != null && recRows.isEmpty()) {
-                        listEmpty.setText("Nie udało się pobrać nagrań z dekodera:\n" + er);
-                        listEmpty.setVisibility(View.VISIBLE);
-                    } else showBoxEmpty();
-                }
+                if (profile != p || gen != recGen) return;
+                recProgress = "";
+                showRecordings(res, true, er);
             });
         });
+    }
+
+    /** Puts recordings on the list; the highlighted recording stays highlighted while the list fills up. */
+    private void showRecordings(List<E2Source.Rec> res, boolean last, String er) {
+        if (last) recLoaded = true;
+        Channel was = REC.equals(gid()) && focused >= 0 && focused < channels.size() ? channels.get(focused) : null;
+        if (res != null) {
+            recRows.clear();
+            for (E2Source.Rec r : res) {
+                if (recDeleted.contains(r.path)) continue;
+                Channel c = new Channel();
+                c.sref = "rec:" + r.path;
+                c.file = r.path;
+                c.name = r.channel.isEmpty() ? "Nagranie" : r.channel;
+                Channel live = liveByName(r.channel);
+                if (live != null) c.picon = live.picon;
+                Channel.Epg e = new Channel.Epg();
+                e.title = r.title;
+                e.begin = r.begin;
+                e.duration = r.seconds;
+                e.desc = r.desc;
+                c.now = e;
+                c.info = dayPrefixAlways(r.begin) + hm.format(new Date(r.begin * 1000))
+                        + (r.seconds > 0 ? "  ·  " + Math.max(1, r.seconds / 60) + " min" : "") + "   " + r.title;
+                recRows.add(c);
+            }
+            if (last) KamLog.i("rec", res.size() + " recordings on the box");
+        }
+        if (REC.equals(gid())) {
+            boolean onList = state == LIST && !search.hasFocus();
+            refilter(onList && was == null);
+            int i = indexOf(was);
+            if (i >= 0) {
+                focused = i;
+                lm.jumpTo(i, dp(38));
+                showDetails(i);
+                if (onList) focusRow(i);
+                updateCount();
+            }
+            if (er != null && recRows.isEmpty()) {
+                listEmpty.setText("Nie udało się pobrać nagrań z dekodera:\n" + er);
+                listEmpty.setVisibility(View.VISIBLE);
+            } else showBoxEmpty();
+        }
     }
 
     private void reloadTimers() {
@@ -1994,6 +2041,50 @@ public class MainActivity extends Activity implements ChannelAdapter.Listener {
                 .show();
     }
 
+    /** Held OK on a recording: play it or delete it from the box's disk (asked twice; the box may keep it in its trash). */
+    private void recMenu(Channel c) {
+        Channel.Epg e = c.now;
+        String head = e.title + "\n" + c.name + "  ·  " + dayPrefixAlways(e.begin) + hm.format(new Date(e.begin * 1000));
+        new android.app.AlertDialog.Builder(this).setTitle(head)
+                .setItems(new String[]{"Odtwórz", "Usuń nagranie", "Anuluj"}, (d, w) -> {
+                    if (w == 0) { int i = channels.indexOf(c); if (i >= 0) onPick(i); }
+                    else if (w == 1) {
+                        android.app.AlertDialog q = new android.app.AlertDialog.Builder(this)
+                                .setTitle("Usunąć nagranie?")
+                                .setMessage("„" + e.title + "” zostanie usunięte z dysku dekodera (gdy dekoder ma włączony kosz, trafi najpierw do kosza).")
+                                .setPositiveButton("Usuń", (d2, w2) -> deleteRecording(c))
+                                .setNegativeButton("Anuluj", null)
+                                .show();
+                        android.widget.Button no = q.getButton(android.app.AlertDialog.BUTTON_NEGATIVE);
+                        if (no != null) no.requestFocus();   // a stray OK must not delete
+                    }
+                })
+                .show();
+    }
+
+    private void deleteRecording(Channel c) {
+        if (!(client instanceof E2Source)) return;
+        final E2Source cl = (E2Source) client;
+        if (recPlaying != null && c.file.equals(recPlaying.file)) stopStream();
+        io.execute(() -> {
+            String err = null;
+            try { cl.deleteRecording(c.file); } catch (Throwable x) { err = x.getMessage(); KamLog.e("rec", "recording delete failed", x); }
+            final String er = err;
+            h.post(() -> {
+                if (er != null) { showMsg("Dekoder nie usunął nagrania: " + er, 8000); return; }
+                int at = channels.indexOf(c);
+                recRows.remove(c);
+                recDeleted.add(c.file);
+                if (REC.equals(gid())) {
+                    refilter(false);
+                    if (!channels.isEmpty() && state == LIST) focusRow(Math.max(0, Math.min(at, channels.size() - 1)));
+                    showBoxEmpty();
+                }
+                showMsg("Usunięto nagranie: " + c.now.title, 4000);
+            });
+        });
+    }
+
     private void addTimer(Channel c, Channel.Epg e, boolean zap) {
         if (!(client instanceof E2Source)) return;
         final E2Source cl = (E2Source) client;
@@ -2123,7 +2214,7 @@ public class MainActivity extends Activity implements ChannelAdapter.Listener {
                 dTime.setText(dayPrefixAlways(e.begin) + hm.format(new Date(e.begin * 1000))
                         + (e.duration > 0 ? "   ·   " + Math.max(1, e.duration / 60) + " min" : ""));
                 dProg.setVisibility(View.INVISIBLE);
-                dNext.setText(touchUi ? "Dotknij: odtwórz" : "OK odtwórz");
+                dNext.setText(touchUi ? "Dotknij: odtwórz   ·   przytrzymaj: usuń" : "OK odtwórz   ·   przytrzymaj OK: usuń");
             } else {
                 E2Source.Timer t = c.timer;
                 dTime.setText(dayPrefixAlways(t.begin) + hm.format(new Date(t.begin * 1000)) + " – " + hm.format(new Date(t.end * 1000))
@@ -2265,15 +2356,21 @@ public class MainActivity extends Activity implements ChannelAdapter.Listener {
             state = INFO;
             return;
         }
-        Format v = selectedFormat(C.TRACK_TYPE_VIDEO);
-        String tech = (v != null ? codecName(v.sampleMimeType) + "  " + v.width + "×" + v.height : "")
-                + "   ·   " + profile.typeName() + "   ·   " + profile.modeName();
+        String tech = videoTech() + "   ·   " + profile.typeName() + "   ·   " + profile.modeName();
         inTech.setText(tech);
         infoTop(true);
         infoPanel.scrollTo(0, 0);
         infoPanel.setVisibility(View.VISIBLE);
         clockChip.setVisibility(View.VISIBLE);
         state = INFO;
+    }
+
+    /** Codec, size and the decoder that draws the picture: handy when someone reports a problem with a channel. */
+    private String videoTech() {
+        Format v = selectedFormat(C.TRACK_TYPE_VIDEO);
+        if (v == null) return "";
+        return codecName(v.sampleMimeType) + "  " + v.width + "×" + v.height
+                + (videoDecoder == null ? "" : "   ·   dekoder " + (FfVideo.isSoftware(videoDecoder) ? "programowy" : "sprzętowy"));
     }
 
     // The clock sits over the top of the info panel; with the clock on I start the text below it, so a long title isn't covered.

@@ -1,5 +1,26 @@
 # Dziennik zmian – KTV PLAY
 
+## 0.7.1 – 2026-12-19
+
+### Wygląd
+- Okienka (menu przewodnika, pytania, aktualizacja, formularze) w kolorach aplikacji: ciemne tło, żółte podświetlenie, zamiast systemowego niebieskiego.
+
+### Informacje o obrazie
+- Okno informacji (OK podczas oglądania): kodek, rozdzielczość i dekoder – „dekoder sprzętowy” albo „dekoder programowy”. Przydaje się przy zgłaszaniu problemów.
+- Odtwarzacz nagrań: pod tytułem kodek, rozdzielczość i dekoder.
+
+### Nagrania (Enigma2)
+- Przytrzymanie OK na nagraniu (na telefonie przytrzymanie palcem): „Odtwórz / Usuń nagranie / Anuluj”. Usunięcie trzeba potwierdzić (podświetlone jest „Anuluj”), usuwa dekoder na swoim dysku; gdy dekoder ma włączony kosz, nagranie trafia najpierw do kosza.
+- Panel opisu nagrania podpowiada „OK odtwórz · przytrzymaj OK: usuń”.
+- Szybsza lista nagrań: aplikacja pyta dekoder o 3 foldery naraz i pokazuje nagrania od razu, a reszta dochodzi w trakcie (w nagłówku „ładowanie, folder 6 z 40”); zaznaczone nagranie zostaje zaznaczone. Test na udawanej Enigmie z 40 wolnymi folderami: pierwsze nagrania po ok. 6 s zamiast 63 s, cała lista po ok. 25 s zamiast 65 s.
+- Lista nagrań zostaje w pamięci, dopóki nie otworzysz innego źródła: powrót do „Nagrań” pokazuje ją od razu, a w tle odświeża się z dekodera. Nic nie zapisuję na dysku urządzenia; najwyżej 3000 nagrań.
+
+### Przewodnik: nagrywanie
+- Poprawka: „Dekoder nie przyjął: Nie znaleziono ID wydarzenia”. Gdy aplikacja była długo otwarta, a dekoder w tym czasie odświeżył swój przewodnik, wysyłałem stary numer audycji. Teraz przy „Nagraj” pytam dekoder o audycję na tym kanale o tej godzinie i biorę jej aktualny numer. Gdy audycji już nie ma: czytelny komunikat, żeby otworzyć przewodnik jeszcze raz.
+- Przewodnik pobiera od nowa dane starsze niż 30 minut.
+
+Odtwarzanie, wybór dekodera i odświeżanie ekranu bez zmian.
+
 ## 0.7.0 – 2026-12-18 (stabilna, pierwsza wersja na GitHubie)
 
 - To samo co 0.7.0-test1, sprawdzone na Google TV Streamerze i Mi Boxie S. Od tej wersji aktualizacje przychodzą z github.com/memektv/KTV-PLAY.

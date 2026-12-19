@@ -6,6 +6,28 @@
         <item name="android:textColor">@color/text</item>
         <item name="android:windowAnimationStyle">@null</item>
         <item name="android:windowContentTransitions">false</item>
+        <item name="android:alertDialogTheme">@style/KamDialog</item>
+    </style>
+    <!-- Pop-up windows (menus, questions, update) in the app's own black and yellow, not the system's blue. -->
+    <style name="KamDialog" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/bg_dialog</item>
+        <item name="android:colorBackground">@color/panel</item>
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:textColorPrimary">@color/text</item>
+        <item name="android:textColorSecondary">@color/muted</item>
+        <item name="android:textColor">@color/text</item>
+        <item name="android:textColorAlertDialogListItem">@color/dlg_item</item>
+        <item name="android:listViewStyle">@style/KamDialogList</item>
+        <item name="android:buttonBarButtonStyle">@style/KamDialogBtn</item>
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
+    <style name="KamDialogList" parent="@android:style/Widget.Material.ListView">
+        <item name="android:listSelector">@drawable/bg_dlg_item</item>
+        <item name="android:drawSelectorOnTop">false</item>
+        <item name="android:divider">@null</item>
+    </style>
+    <style name="KamDialogBtn" parent="Btn">
+        <item name="android:layout_marginLeft">6dp</item>
     </style>
     <style name="Header"><item name="android:textSize">15sp</item><item name="android:textColor">@color/text</item></style>
     <style name="Btn" parent="@android:style/Widget.DeviceDefault.Button">
