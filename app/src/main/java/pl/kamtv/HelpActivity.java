@@ -17,9 +17,10 @@ public class HelpActivity extends Screen {
             {"Grupy", "▲ na pierwszym kanale: zakładki grup · ◀ ▶ zmiana grupy · ▼ / OK powrót (IPTV: ◀ panel grup)"},
             {"Oglądanie", "▲ lista kanałów · ▼ przewodnik EPG · ◀ ▶ kanał −/+ · OK info · przytrzymaj OK: audio i napisy"},
             {"", "WSTECZ: chowa pasek info / zamyka opis / wraca do listy kanałów"},
+            {"Timeshift (Enigma2)", "gdy włączony w Ustawieniach: ◀ cofa · ▶ przewija · pauza zatrzymuje · OK pasek · WSTECZ na żywo · kanał −/+ przyciskami CH lub z listy"},
             {"Przewodnik EPG", "▲ ▼ kanał · ◀ ▶ program · OK: wybór opcji · przytrzymaj OK: pełny opis"},
             {"Bezpieczeństwo", "Po 12 h bez użycia pilota pytanie „Czy nadal oglądasz?”, po minucie stop"},
-            {"Telefon", "dotknij: pasek / lista · 2× dotknij: info · przytrzymaj: audio i napisy · przesuń w górę: lista · przesuń w dół: przewodnik"},
+            {"Telefon", "dotknij: pasek / lista (z timeshiftem: pasek z pauzą, przeciągnij, by cofnąć) · 2× dotknij: info · przytrzymaj: audio i napisy · przesuń w górę: lista · przesuń w dół: przewodnik"},
     };
 
     /** Licence notes shown under "O aplikacji" (full texts: LICENSE and THIRD_PARTY_NOTICES.md in the source). */

@@ -172,6 +172,18 @@ public class MainActivity extends Activity implements ChannelAdapter.Listener {
     /** The recording now playing (null on live TV) and its controls. */
     private Channel recPlaying;
     private RecUi recUi;
+    // Timeshift (Enigma2): the box records the channel on screen to its own disk; ◀ goes back in that file.
+    private final ExecutorService tsIo = Executors.newSingleThreadExecutor();   // start / stop / clean up, in order
+    private volatile E2Source.TsRec tsRec;        // the box's recording of the channel on screen (null: none)
+    private int tsIdx = -1;                       // the channel it records
+    private volatile int tsWant;                  // a start in progress is still wanted while this is unchanged
+    private boolean tsStarting, tsPlay;           // tsPlay: the recording plays (false: live)
+    private long tsBaseMs;                        // the recording's time where the current playback began
+    private long tsPendingMs = -1;                // a seek waiting for more key presses
+    private boolean tsPausePending;
+    private String tsFail;                        // why the box does not record this channel
+    private volatile java.util.concurrent.Future<?> tsStopping;
+    private long tsDelayMs = 4000;                // seconds on a channel before timeshift starts (the box's setting)
     private LinearLayout listTabs;
     private ChannelAdapter adapter;
     private MarginLayoutManager lm;
@@ -492,7 +504,13 @@ public class MainActivity extends Activity implements ChannelAdapter.Listener {
             if (s == Player.STATE_READY) {
                 retries = 0;
                 hideMsg();
+                // Timeshift: once a channel plays for a few seconds, the box starts recording it.
+                if (!tsPlay && tsRec == null && !tsStarting && tsAllowed(current)) {
+                    h.removeCallbacks(tsStart);
+                    h.postDelayed(tsStart, tsDelayMs);
+                }
             }
+            if (s == Player.STATE_ENDED && tsPlay) h.post(() -> goLive());
             // A recording played to its end: back to the list of recordings, like on the box.
             if (s == Player.STATE_ENDED && recPlaying != null) h.post(() -> recExit());
         }
@@ -500,6 +518,10 @@ public class MainActivity extends Activity implements ChannelAdapter.Listener {
         @Override public void onPlayerError(PlaybackException e) {
             KamLog.e("player", "PLAYER ERROR " + e.getErrorCodeName() + " (retries so far " + retries + ", decoder " + videoDecoder + ")", e);
             if (current < 0) return;
+            if (tsPlay) {   // the recording could not be read: back to the live picture
+                h.post(() -> { goLive(); showMsg("Timeshift: nie udało się odczytać nagrania – wracam na żywo", 4000); });
+                return;
+            }
             // A hardware video decoder failed: use ours instead of retrying the same decoder.
             if (e instanceof androidx.media3.exoplayer.ExoPlaybackException) {
                 androidx.media3.exoplayer.ExoPlaybackException x = (androidx.media3.exoplayer.ExoPlaybackException) e;
@@ -683,6 +705,7 @@ public class MainActivity extends Activity implements ChannelAdapter.Listener {
         @Override public void run() {
             if (player == null || current < 0) return;
             h.postDelayed(this, 2000);
+            if (tsPlay) return;   // the box's recording: no tuner, no decoder rescue here
             long now = android.os.SystemClock.elapsedRealtime();
             androidx.media3.exoplayer.DecoderCounters dc = player.getVideoDecoderCounters();
             long rendered = dc == null ? 0 : dc.renderedOutputBufferCount;
@@ -888,6 +911,7 @@ public class MainActivity extends Activity implements ChannelAdapter.Listener {
     }
 
     private void stopStream() {
+        stopTs();
         if (current >= 0) KamLog.i("tune", "stream stopped");
         h.removeCallbacks(tuneRunnable);
         h.removeCallbacks(videoWatchdog);
@@ -932,12 +956,24 @@ public class MainActivity extends Activity implements ChannelAdapter.Listener {
         stallMsgShown = false;
         pending = index;
         lastActivity = SystemClock.elapsedRealtime();
+        if (index != tsIdx) stopTs();   // another channel: the box stops recording the old one and removes it
+        tsFail = null;
         Channel rc = channels.get(index);
         if (rc.file != null && state == WATCH) {
             recUi.start(rc.now.title, rc.name + "   ·   " + dayPrefixAlways(rc.now.begin) + hm.format(new Date(rc.now.begin * 1000)), rc.now.duration);
         } else recUi.stop();
         showInfobar(index);
         final int token = ++tuneToken;
+        // Enigma learns a channel's programme only when its tuner is on that transponder. If the guide had
+        // nothing for this channel, I let it ask again once the box has had a moment on it (nothing is sent now).
+        if (rc.file == null && rc.events.isEmpty() && rc.eventsUntil != 0) {
+            h.postDelayed(() -> {
+                if (!rc.events.isEmpty() || rc.eventsLoading) return;
+                rc.eventsUntil = 0;
+                rc.eventsAt = 0;
+                if (state == EPG) epg.refresh();
+            }, 15_000);
+        }
         h.removeCallbacks(tuneRunnable);
         tuneRunnable = () -> doTune(index, token);
         h.postDelayed(tuneRunnable, delay);
@@ -949,6 +985,10 @@ public class MainActivity extends Activity implements ChannelAdapter.Listener {
         current = index;
         pending = -1;
         detached = null;
+        tsPlay = false;   // whatever played before, this is the live channel
+        tsPendingMs = -1;
+        tsPausePending = false;
+        h.removeCallbacks(tsSeekRun);
         adapter.setPlaying(index);
         if (c.file == null) ProfileStore.setLastChannel(this, profile.id, index);
         if ((c.file != null) != (recPlaying != null)) setZoom(0);
@@ -961,9 +1001,13 @@ public class MainActivity extends Activity implements ChannelAdapter.Listener {
         bytesIn = 0;
         KamLog.i("tune", "channel " + c.num + " \"" + c.name + "\" (" + p.typeName() + ", profile \"" + p.name + "\")");
         final boolean askFirst = zapAllowed != index && retries == 0
-                && cl instanceof E2Source && p.zap && !p.transcode && c.url == null && c.file == null;
+                && cl instanceof E2Source && p.zap && !p.transcode && c.url == null && c.file == null
+                && !(tsRec != null && tsIdx == index);   // my own timeshift recording of this channel is no reason to ask
         zapAllowed = -1;
+        final java.util.concurrent.Future<?> stopping = tsStopping;
         io.execute(() -> {
+            // the old channel's timeshift recording must be stopped before the box zaps (one tuner)
+            if (stopping != null) try { stopping.get(5, java.util.concurrent.TimeUnit.SECONDS); } catch (Exception ignored) { }
             if (askFirst) {
                 E2Source.Busy busy = ((E2Source) cl).busyBeforeZap(c);
                 if (busy != null) {
@@ -1262,6 +1306,16 @@ public class MainActivity extends Activity implements ChannelAdapter.Listener {
                 focusRow(0);
                 updateCount();
                 refreshEpg();
+                if (cl instanceof E2Source && Timeshift.enabled(this)) {
+                    // leftovers of my timeshift (the app was closed hard): removed from the box's disk
+                    final String dev = Timeshift.device(this);
+                    final E2Source e2 = (E2Source) cl;
+                    tsIo.execute(() -> {
+                        e2.cleanupTimeshift(dev);
+                        E2Source.TsConfig t = e2.tsConfig();   // the box's own start delay, when it has one
+                        h.post(() -> tsDelayMs = t.delay > 0 ? t.delay * 1000L : 4000);
+                    });
+                }
                 if (cl instanceof E2Source) {
                     if (!p.id.equals(recFor)) { recRows.clear(); recLoaded = false; recDeleted.clear(); }
                     recFor = p.id;
@@ -1736,6 +1790,16 @@ public class MainActivity extends Activity implements ChannelAdapter.Listener {
                         for (Channel.Epg e : res) if (e.begin > last) { c.events.add(e); last = e.begin; }
                     }
                     c.eventsUntil = Math.max(c.eventsUntil, from + minutes * 60L);
+                    // The box had nothing (yet) or did not answer: I do not keep "no data" for long,
+                    // a minute later this part of the guide is asked for again.
+                    if (res == null || res.isEmpty()) {
+                        final long asked = c.eventsUntil;
+                        h.postDelayed(() -> {
+                            if (profile != p || c.eventsLoading || c.eventsUntil != asked) return;
+                            c.eventsUntil = from;
+                            if (state == EPG) epg.refresh();
+                        }, 60_000);
+                    }
                     if (!timers.isEmpty()) for (Channel.Epg e : c.events) markTimer(c, e);
                     if (state == EPG) epg.eventsLoaded(row);
                 });
@@ -1760,7 +1824,10 @@ public class MainActivity extends Activity implements ChannelAdapter.Listener {
                     : e.begin > now ? "za " + relTime(e.begin - now) : "";
             eTime.setText(dayPrefix(e.begin) + span(e) + "   ·   " + e.duration / 60 + " min" + (rel.isEmpty() ? "" : "   ·   " + rel));
             // Where the grey dot sits, a box timer shows what it does: a red dot for recording, a blue one for watching.
-            eTimer.setText(e.timer == 1 ? (running ? "● Nagrywanie" : "● Nagrywanie zaplanowane")
+            E2Source.Timer et = e.timer == 1 && running ? timerFor(c, e) : null;
+            // "Recording" only when the box really writes a file; until then it is only starting.
+            eTimer.setText(e.timer == 1 ? (running ? (et == null || et.recording() ? "● Nagrywanie" : "● Nagrywanie – dekoder uruchamia…")
+                    : "● Nagrywanie zaplanowane")
                     : e.timer == 2 ? "◉ Oglądanie zaplanowane" : "");
             eTimer.setTextColor(e.timer == 1 ? 0xFFE53935 : 0xFF64B5F6);
             eTimer.setVisibility(e.timer != 0 ? View.VISIBLE : View.GONE);
@@ -2088,6 +2155,27 @@ public class MainActivity extends Activity implements ChannelAdapter.Listener {
     private void addTimer(Channel c, Channel.Epg e, boolean zap) {
         if (!(client instanceof E2Source)) return;
         final E2Source cl = (E2Source) client;
+        if (zap) { addTimerNow(cl, c, e, true); return; }
+        // A recording needs a disk on the box: Enigma would take the timer anyway and fail only at the start.
+        io.execute(() -> {
+            E2Source.Storage s = cl.storage();
+            h.post(() -> {
+                if (client != cl) return;
+                if (s.error != null) { showMsg(s.error, 10000); return; }
+                if (s.low != null) {
+                    new android.app.AlertDialog.Builder(this).setTitle("Mało miejsca na dysku dekodera")
+                            .setMessage("Zostało " + s.low + ". Nagranie może się nie zmieścić.")
+                            .setPositiveButton("Nagraj mimo to", (d, w) -> addTimerNow(cl, c, e, false))
+                            .setNegativeButton("Anuluj", null)
+                            .show();
+                    return;
+                }
+                addTimerNow(cl, c, e, false);
+            });
+        });
+    }
+
+    private void addTimerNow(E2Source cl, Channel c, Channel.Epg e, boolean zap) {
         long now = System.currentTimeMillis() / 1000;
         io.execute(() -> {
             String err = null;
@@ -2100,15 +2188,35 @@ public class MainActivity extends Activity implements ChannelAdapter.Listener {
                 E2Source.Timer t = new E2Source.Timer();
                 t.sref = c.sref; t.channel = c.name; t.title = e.title; t.desc = e.desc;
                 t.begin = e.begin; t.end = e.end(); t.eventBegin = e.begin; t.eit = e.id;
-                t.zap = zap; t.state = e.begin <= now ? 2 : 0;
+                t.zap = zap; t.state = e.begin <= now ? 1 : 0;
                 timers.add(t);
                 markTimers();
                 showMsg(zap ? "Zaplanowane oglądanie: " + e.title + " – dekoder przełączy się o " + hm.format(new Date(e.begin * 1000))
-                        : e.begin <= now ? "Dekoder nagrywa: " + e.title
+                        : e.begin <= now ? "Dekoder zaczyna nagrywać: " + e.title
                         : "Nagranie zaplanowane na dekoderze: " + e.title + ", " + dayPrefixAlways(e.begin) + span(e), 5000);
                 reloadTimers();
+                if (!zap && e.begin <= now) checkRecordingStarted(cl, c, e, now, 0);
             });
         });
+    }
+
+    /**
+     * A recording of what is on now: did the box really start writing? Without a disk it says "running" for
+     * a few seconds and gives up. I look after 10 s and then every 10 s, at most a minute.
+     */
+    private void checkRecordingStarted(E2Source cl, Channel c, Channel.Epg e, long addedAt, int tries) {
+        h.postDelayed(() -> {
+            if (client != cl) return;
+            io.execute(() -> {
+                int r = cl.recordingStarted(c, e.begin, addedAt);
+                h.post(() -> {
+                    if (client != cl) return;
+                    if (r == 0 && tries < 5) { checkRecordingStarted(cl, c, e, addedAt, tries + 1); return; }
+                    if (r == -1) showMsg("Dekoder nie nagrywa „" + e.title + "” – sprawdź dysk.", 10000);
+                    reloadTimers();
+                });
+            });
+        }, 10_000);
     }
 
     private void deleteTimer(E2Source.Timer t) {
@@ -2128,6 +2236,262 @@ public class MainActivity extends Activity implements ChannelAdapter.Listener {
                 if (t.running()) recLoaded = false;
             });
         });
+    }
+
+    // ---------------------------------------------------------------- timeshift (Enigma2)
+
+    /** Timeshift is on and this channel can have it: an ordinary channel of the box (no link, no recording). */
+    private boolean tsAllowed(int idx) {
+        return Timeshift.enabled(this) && client instanceof E2Source && profile != null && !profile.transcode
+                && idx >= 0 && idx < channels.size() && channels.get(idx).file == null
+                && channels.get(idx).url == null && channels.get(idx).timer == null;
+    }
+
+    /** A few seconds on a channel: the box starts recording it to its timeshift folder. */
+    private final Runnable tsKeep = this::keepTs;
+
+    private final Runnable tsStart = () -> {
+        final int idx = current;
+        if (!tsAllowed(idx) || tsRec != null || tsStarting || state == MENU) return;
+        final E2Source e2 = (E2Source) client;
+        final Channel c = channels.get(idx);
+        final int want = ++tsWant;
+        final String dev = Timeshift.device(this);
+        tsStarting = true;
+        tsIo.execute(() -> {
+            E2Source.TsRec r = null;
+            String why = null;
+            try {
+                E2Source.TsConfig s = e2.tsConfig();
+                if (s.error != null) why = "Timeshift niedostępny: " + s.error;
+                else {
+                    r = e2.startTimeshift(c, dev, () -> want == tsWant);
+                    if (r == null) why = "Timeshift niedostępny – dekoder nie nagrywa tego kanału";
+                }
+            } catch (Exception e) {
+                why = "Timeshift niedostępny: " + e.getMessage();
+                KamLog.e("ts", "timeshift start failed", e);
+            }
+            final E2Source.TsRec got = r;
+            final String w = why;
+            h.post(() -> {
+                if (want == tsWant) tsStarting = false;
+                if (got == null) {
+                    if (want == tsWant) { tsFail = w; KamLog.i("ts", "no timeshift: " + w); }
+                    return;
+                }
+                if (want != tsWant || current != idx) { stopTsQuiet(e2, got); return; }
+                tsRec = got;
+                tsIdx = idx;
+                KamLog.i("ts", "the box records \"" + c.name + "\" for timeshift");
+                h.removeCallbacks(tsKeep);
+                h.postDelayed(tsKeep, TS_KEEP_MS);
+            });
+        });
+    };
+
+    /** Every 10 minutes the box gets 15 more: a timer nobody extends (app gone) ends by itself. */
+    private static final long TS_KEEP_MS = 10 * 60_000L;
+
+    private void keepTs() {
+        final E2Source.TsRec r = tsRec;
+        if (r == null || !(client instanceof E2Source)) return;
+        final E2Source e2 = (E2Source) client;
+        tsIo.execute(() -> {
+            boolean ok = e2.extendTimeshift(r);
+            if (ok) KamLog.i("ts", "timeshift extended");
+            // a failed try comes again in a minute: the timer still has 5 minutes left by then
+            h.post(() -> { if (tsRec == r) h.postDelayed(tsKeep, ok ? TS_KEEP_MS : 60_000L); });
+        });
+    }
+
+    /** Ends timeshift of the channel on screen: the box stops recording and removes the file. */
+    private void stopTs() {
+        tsWant++;
+        tsStarting = false;
+        h.removeCallbacks(tsStart);
+        h.removeCallbacks(tsKeep);
+        h.removeCallbacks(tsSeekRun);
+        tsPendingMs = -1;
+        tsPausePending = false;
+        tsPlay = false;
+        if (recUi != null && recUi.timeshift()) recUi.stop();
+        E2Source.TsRec r = tsRec;
+        tsRec = null;
+        tsIdx = -1;
+        if (r != null && client instanceof E2Source) stopTsQuiet((E2Source) client, r);
+    }
+
+    private void stopTsQuiet(E2Source e2, E2Source.TsRec r) {
+        KamLog.i("ts", "timeshift recording stopped");
+        tsStopping = tsIo.submit(() -> e2.stopTimeshift(r));
+        // the file goes a while later, when the box has closed it and the next channel plays
+        h.postDelayed(() -> tsIo.execute(() -> { e2.removeTimeshiftFile(r); KamLog.i("ts", "timeshift file removed"); }), 8000);
+    }
+
+    private final RecUi.Ts tsHost = new RecUi.Ts() {
+        @Override public long total() {
+            E2Source.TsRec r = tsRec;
+            return r == null ? 0 : SystemClock.elapsedRealtime() - r.startedMs;
+        }
+
+        @Override public long pos() {
+            if (tsPendingMs >= 0) return tsPendingMs;
+            if (!tsPlay || player == null) return total();
+            return Math.min(total(), tsBaseMs + Math.max(0, player.getCurrentPosition()));
+        }
+
+        @Override public void seek(long ms) {
+            if (tsRec == null) return;
+            tsPendingMs = Math.max(0, Math.min(total(), ms));
+            h.removeCallbacks(tsSeekRun);
+            h.postDelayed(tsSeekRun, 700);   // several presses of ◀ make one jump
+        }
+
+        @Override public boolean paused() {
+            return tsPlay ? player != null && !player.getPlayWhenReady() : tsPausePending;
+        }
+
+        @Override public void pause(boolean on) {
+            if (tsPlay) {
+                if (player != null) player.setPlayWhenReady(!on);
+                return;
+            }
+            if (!on || tsRec == null) return;
+            // Live: the picture stops here; from now on it comes from the box's recording.
+            tsPausePending = true;
+            tsPlayFile(Math.max(0, total() - 1500), false);
+        }
+    };
+
+    private final Runnable tsSeekRun = () -> {
+        if (tsRec == null || tsPendingMs < 0) return;
+        long target = tsPendingMs;
+        boolean play = !(tsPlay && player != null && !player.getPlayWhenReady());   // paused stays paused
+        if (target >= tsHost.total() - 6000) {
+            if (play) {
+                if (tsPlay) goLive();
+                tsPendingMs = -1;
+                return;
+            }
+            target = Math.max(0, tsHost.total() - 3000);
+        }
+        tsPlayFile(target, play);
+    };
+
+    /** Plays the box's recording from this point (ms from its start); the file keeps growing while I watch. */
+    private void tsPlayFile(long target, boolean play) {
+        final E2Source.TsRec r = tsRec;
+        if (r == null || !(client instanceof E2Source) || player == null) return;
+        final E2Source e2 = (E2Source) client;
+        final int token = ++tuneToken;
+        h.removeCallbacks(tuneRunnable);
+        tsPendingMs = target;
+        io.execute(() -> {
+            long size = e2.fileSize(r.file);
+            String url = null;
+            try { url = e2.fileUrl(r.file); } catch (IOException ignored) { }
+            final String u = url;
+            h.post(() -> {
+                if (token != tuneToken || r != tsRec || player == null) return;
+                long total = tsHost.total();
+                if (u == null || size <= 0 || total <= 0) {
+                    tsPendingMs = -1;
+                    tsPausePending = false;
+                    showMsg("Timeshift: dekoder nie odpowiada", 3000);
+                    return;
+                }
+                // The box writes at a steady rate: the time I want is about this far into the file.
+                double rate = size / (double) total;   // bytes per ms
+                long off = (long) (target * rate);
+                long maxOff = Math.max(0, size - (long) (3000 * rate));
+                off = Math.max(0, Math.min(off, maxOff));
+                off -= off % 188;                         // whole MPEG-TS packets
+                tsBaseMs = (long) (off / rate);
+                tsPendingMs = -1;
+                tsPausePending = false;
+                tsPlay = true;
+                streamUrl = u;
+                bytesIn = 0;
+                DefaultHttpDataSource.Factory ds = new DefaultHttpDataSource.Factory()
+                        .setUserAgent("KamTV/" + BuildConfig.VERSION_NAME)
+                        .setConnectTimeoutMs(6000)
+                        .setReadTimeoutMs(10000)
+                        .setTransferListener(byteCounter);
+                Map<String, String> hd = e2.fileHeaders();
+                if (!hd.isEmpty()) ds.setDefaultRequestProperties(hd);
+                int tsFlags = DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES | DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS;
+                MediaSource src = new ProgressiveMediaSource.Factory(TsData.factory(ds, off, () -> tsRec == r), Teletext.extractors(tsFlags))
+                        .createMediaSource(MediaItem.fromUri(u));
+                KamLog.i("ts", "timeshift from " + RecUi.time(tsBaseMs) + " of " + RecUi.time(total) + (play ? "" : " (paused)"));
+                player.stop();
+                if (play) coverVideo(true);
+                applyTrackPrefs();
+                player.setMediaSource(src);
+                player.prepare();
+                player.setPlayWhenReady(play);
+            });
+        });
+    }
+
+    /** From the recording back to the live picture (the box keeps recording). */
+    private void goLive() {
+        h.removeCallbacks(tsSeekRun);
+        tsPendingMs = -1;
+        tsPausePending = false;
+        if (!tsPlay) return;
+        tsPlay = false;
+        KamLog.i("ts", "back to live");
+        if (current >= 0) doTune(current, ++tuneToken);
+    }
+
+    /** The timeshift bar for the channel on screen; false when the box does not record it (yet). */
+    private boolean showTsBar(boolean onBar) {
+        int i = current;
+        if (tsRec == null || tsIdx != i || i < 0) return false;
+        Channel c = channels.get(i);
+        h.removeCallbacks(hideInfobar);
+        hideInfobar.run();
+        recUi.startTs(c.now != null ? c.now.title : c.name, c.num + "  " + c.name + "   ·   timeshift", tsHost, onBar);
+        return true;
+    }
+
+    private String tsStatus() {
+        if (tsFail != null) return tsFail;
+        return "Timeshift: dekoder zaczyna nagrywać ten kanał – za chwilę";
+    }
+
+    /** Remote keys of timeshift while a channel plays. False: the usual meaning of the key. */
+    private boolean tsKeys(KeyEvent e) {
+        if (!tsAllowed(current)) return false;   // timeshift off (or not here): ◀ ▶ change channels as always
+        int k = e.getKeyCode();
+        boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
+        boolean first = down && e.getRepeatCount() == 0;
+        boolean lr = k == KeyEvent.KEYCODE_DPAD_LEFT || k == KeyEvent.KEYCODE_DPAD_RIGHT;
+        boolean media = k == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE || k == KeyEvent.KEYCODE_MEDIA_PLAY || k == KeyEvent.KEYCODE_MEDIA_PAUSE
+                || k == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD || k == KeyEvent.KEYCODE_MEDIA_REWIND;
+        if (recUi.timeshift() && recUi.visible()) {
+            // the controls are on screen: they take the keys (OK = the button in focus, Back hides them)
+            if (lr || media || isOk(k) || k == KeyEvent.KEYCODE_BACK || k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_DPAD_DOWN)
+                return recUi.key(e);
+            return false;
+        }
+        if (k == KeyEvent.KEYCODE_BACK && tsPlay) {
+            if (first) { goLive(); showMsg("Na żywo", 1500); }
+            return true;
+        }
+        if (!lr && !media) return false;
+        if (tsRec == null || tsIdx != current) {
+            if (first) showMsg(tsStatus(), 3000);
+            return true;
+        }
+        if (!down) return true;
+        if (!tsPlay && (k == KeyEvent.KEYCODE_DPAD_RIGHT || k == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD)) {
+            if (first) { showTsBar(true); }   // already live: only the bar
+            return true;
+        }
+        showTsBar(!media);
+        return recUi.key(e);
     }
 
     /** Back from a recording to the list of recordings. */
@@ -2669,6 +3033,7 @@ public class MainActivity extends Activity implements ChannelAdapter.Listener {
                     if (recUi.key(e)) return true;
                     break;
                 }
+                if (tsKeys(e)) return true;   // timeshift on: ◀ ▶ and pause move in the box's recording
                 if (first && k == KeyEvent.KEYCODE_MEDIA_RECORD && client instanceof E2Source) {
                     int i = pending >= 0 ? pending : current;
                     if (i >= 0 && i < channels.size() && channels.get(i).now != null) recordEvent(channels.get(i), channels.get(i).now);
@@ -2684,7 +3049,8 @@ public class MainActivity extends Activity implements ChannelAdapter.Listener {
                         longOk.run();
                     } else if (!down) {
                         h.removeCallbacks(longOk);
-                        if (okArmed && !okLong) showInfo();
+                        // in the recording (timeshift) OK brings its controls, like in a recording from the disk
+                        if (okArmed && !okLong && !(tsPlay && showTsBar(false))) showInfo();
                         okArmed = false;
                     }
                     return true;
@@ -2882,6 +3248,7 @@ public class MainActivity extends Activity implements ChannelAdapter.Listener {
                 if (state == INFO) hideInfo();
                 else if (state == TRACKS) hideTracks();
                 else if (state == WATCH && recPlaying != null) recUi.togglePause();   // phone: a tap pauses a recording
+                else if (state == WATCH && tsAllowed(current) && showTsBar(false)) { }   // timeshift: pause, ±, drag the bar
                 else if (state == WATCH) {
                     if (infobar.getVisibility() == View.VISIBLE) showList(true);
                     else showInfobar(pending >= 0 ? pending : current);

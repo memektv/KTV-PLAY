@@ -41,6 +41,17 @@ class RecUi {
         String tech();        // codec, size and decoder of the picture ("" before it is known)
     }
 
+    /** Timeshift: the time line is the box's recording of the channel, its end is "live". */
+    interface Ts {
+        long pos();                // where I am, ms from the start of the recording
+        long total();              // how much the box has recorded so far, ms
+        void seek(long ms);        // go there (near the end = live)
+        boolean paused();
+        void pause(boolean on);
+    }
+
+    private Ts ts;
+
     private static final int BAR = -1, PAUSE = 0, SUBS = 1, AUDIO = 2, ZOOM = 3;
     private static final String[] TIPS = {"Wstrzymaj", "Napisy", "Dźwięk", "Rozmiar obrazu"};
 
@@ -143,7 +154,7 @@ class RecUi {
         row.addView(right, new LinearLayout.LayoutParams(-2, -2));
         bottom.addView(row, new LinearLayout.LayoutParams(-1, -2));
 
-        root.setOnClickListener(v -> { if (touch) togglePause(); else hide(); });
+        root.setOnClickListener(v -> { if (touch && ts == null) togglePause(); else hide(); });
         if (touch) focus = SUBS;
     }
 
@@ -162,12 +173,27 @@ class RecUi {
 
     /** A new recording: its title and the channel line; the length from the box until the player knows it. */
     void start(String t, String s, int seconds) {
+        ts = null;
+        if (touch) buttons[PAUSE].setVisibility(View.GONE);
         title.setText(t);
         sub.setText(s);
         fallbackMs = seconds * 1000L;
         focus = touch ? SUBS : PAUSE;
         show();
     }
+
+    /** Timeshift controls for the channel on screen (also while it is still live). */
+    void startTs(String t, String s, Ts timeshift, boolean onBar) {
+        ts = timeshift;
+        title.setText(t);
+        sub.setText(s);
+        fallbackMs = 0;
+        focus = onBar && !touch ? BAR : PAUSE;
+        if (touch) buttons[PAUSE].setVisibility(View.VISIBLE);   // a phone needs a pause button here
+        show();
+    }
+
+    boolean timeshift() { return ts != null; }
 
     boolean visible() { return root.getVisibility() == View.VISIBLE; }
 
@@ -196,7 +222,8 @@ class RecUi {
     private void autoHide() {
         h.removeCallbacks(hider);
         Player p = host.player();
-        if (p != null && p.getPlayWhenReady()) h.postDelayed(hider, 5000);
+        boolean playing = ts != null ? !ts.paused() : p != null && p.getPlayWhenReady();
+        if (playing) h.postDelayed(hider, 5000);
     }
 
     private final Runnable ticker = new Runnable() {
@@ -207,6 +234,7 @@ class RecUi {
     };
 
     private long duration() {
+        if (ts != null) return ts.total();
         Player p = host.player();
         long dur = p == null ? C.TIME_UNSET : p.getDuration();
         return dur == C.TIME_UNSET || dur <= 0 ? fallbackMs : dur;
@@ -214,13 +242,19 @@ class RecUi {
 
     private void refresh() {
         Player p = host.player();
-        long pos = p == null ? 0 : Math.max(0, p.getCurrentPosition());
+        long pos = ts != null ? ts.pos() : p == null ? 0 : Math.max(0, p.getCurrentPosition());
         long dur = duration();
-        boolean playing = p != null && p.getPlayWhenReady();
+        boolean playing = ts != null ? !ts.paused() : p != null && p.getPlayWhenReady();
         buttons[PAUSE].setImageResource(playing ? R.drawable.ic_rec_pause : R.drawable.ic_rec_play);
         TIPS[PAUSE] = playing ? "Wstrzymaj" : "Odtwórz";
-        endAt.setText(dur > 0 ? "Koniec o " + hm.format(new Date(System.currentTimeMillis() + Math.max(0, dur - pos))) : "");
-        length.setText(dur > 0 ? time(dur) : "");
+        if (ts != null) {
+            long behind = Math.max(0, dur - pos);
+            endAt.setText(behind < 5000 && playing ? "NA ŻYWO" : "−" + time(behind));
+            length.setText("od " + hm.format(new Date(System.currentTimeMillis() - dur)));
+        } else {
+            endAt.setText(dur > 0 ? "Koniec o " + hm.format(new Date(System.currentTimeMillis() + Math.max(0, dur - pos))) : "");
+            length.setText(dur > 0 ? time(dur) : "");
+        }
         bar.set(pos, dur);
         tech.setText(host.tech());
         for (int i = 0; i < 4; i++) {
@@ -254,6 +288,7 @@ class RecUi {
     // ---------------------------------------------------------------- actions
 
     void togglePause() {
+        if (ts != null) { ts.pause(!ts.paused()); show(); return; }
         Player p = host.player();
         if (p == null) return;
         if (p.getPlaybackState() == Player.STATE_ENDED) p.seekTo(0);
@@ -262,6 +297,7 @@ class RecUi {
     }
 
     private void seekBy(long ms) {
+        if (ts != null) { ts.seek(Math.max(0, Math.min(ts.total(), ts.pos() + ms))); show(); return; }
         Player p = host.player();
         if (p == null) return;
         long dur = duration();
@@ -272,6 +308,7 @@ class RecUi {
     }
 
     void seekTo(long ms) {
+        if (ts != null) { ts.seek(Math.max(0, ms)); show(); return; }
         Player p = host.player();
         if (p != null) p.seekTo(Math.max(0, ms));
         show();

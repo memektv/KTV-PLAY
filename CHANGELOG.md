@@ -1,5 +1,42 @@
 # Dziennik zmian – KTV PLAY
 
+## 0.7.2 – 2026-12-20
+
+- To samo co 0.7.2-test3, sprawdzone na Google TV Streamerze i Mi Boxie S.
+- W porównaniu z 0.7.1: timeshift dla Enigmy2 (kafelek w Ustawieniach, domyślnie wyłączony), przewodnik przy braku danych z dekodera, nagrywanie bez dysku z czytelnym komunikatem (szczegóły w wersjach testowych niżej).
+
+## 0.7.2-test3 – 2026-12-20 (wersja testowa; stabilna 0.7.1)
+
+### Timeshift: bezpiecznik
+- Dekoder dostaje nagranie timeshiftu na 15 minut, a aplikacja co 10 minut oglądania przedłuża je o kolejne 15. Gdy aplikacja zniknie (padnie, zostanie zamknięta albo urządzenie straci prąd), dekoder sam skończy nagrywanie najpóźniej po 15 minutach. Wcześniej nagrywał wtedy do 3 godzin.
+- Na jednym kanale timeshift działa tak długo, jak go oglądasz (bez limitu 3 godzin), tak jak timeshift samej Enigmy.
+- Opis kafelka „Timeshift (Enigma2)” bez uwagi o pendrive.
+
+## 0.7.2-test2 – 2026-12-20 (wersja testowa; stabilna 0.7.1)
+
+### Timeshift (tylko Enigma2)
+- Nowy kafelek w Ustawieniach: „Timeshift (Enigma2)”, domyślnie wyłączony. Włączy się tylko, gdy w Enigmie jest ustawiona ścieżka timeshiftu na dysku dekodera; inaczej pokazuje, co ustawić w dekoderze (Menu → Ustawienia → Timeshift).
+- Gdy włączony: po kilku sekundach na kanale dekoder nagrywa go na swój dysk, do swojego folderu timeshiftu (ścieżkę i opóźnienie startu bierzemy z ustawień Enigmy). Na urządzeniu z aplikacją nic się nie zapisuje.
+- Oglądanie zostaje na żywo, dopóki nie cofniesz: ◀ cofa (10 s, przytrzymane szybciej), ▶ przewija, przycisk pauzy na pilocie zatrzymuje obraz, OK pokazuje pasek (ten sam co w nagraniach), WSTECZ wraca na żywo. Przewinięcie do końca też wraca na żywo.
+- Przytrzymanie OK dalej otwiera audio i napisy. Kanał −/+ przyciskami CH albo z listy (◀ ▶ przełączają kanały tylko przy wyłączonym timeshifcie).
+- Telefon: dotknięcie pokazuje pasek z pauzą, pasek można przeciągać.
+- Zmiana kanału: dekoder najpierw kończy nagrywanie, potem przełącza kanał, a plik timeshiftu kasuje kilka sekund później. Przy wyjściu z aplikacji nagrywanie się kończy; pozostałości są usuwane przy następnym otwarciu źródła. Każde urządzenie sprząta tylko swoje nagrania.
+- Nagrania timeshiftu nie pojawiają się w „Nagraniach” ani w zaplanowanych nagraniach.
+
+## 0.7.2-test1 – 2026-12-20 (wersja testowa; stabilna 0.7.1)
+
+### Przewodnik bez danych
+- Gdy dekoder nie miał jeszcze programu kanału (Enigma zna go zwykle dopiero, gdy tuner był na jego transponderze), przewodnik pokazywał „Brak danych EPG” aż do wyjścia z niego, choć lista kanałów miała już program. Teraz pusta odpowiedź jest pytana ponownie po minucie, a po włączeniu kanału przewodnik dopytuje o jego program po 15 s.
+- Gdy dekoder dalej nie ma programu, przewodnik pokazuje „teraz” i „następny” z listy kanałów.
+- Telefon: dotknięcie pustego pola („Brak danych EPG”) w zaznaczonym wierszu przełącza na kanał, tak jak OK na pilocie.
+
+### Nagrywanie bez dysku
+- Enigma przyjmowała nagranie także bez dysku, a aplikacja pokazywała „● Nagrywanie”. Teraz przed „Nagraj” i REC pytam dekoder o dyski: bez dysku nagranie nie jest zakładane i pojawia się komunikat; przy mniej niż 1 GB wolnego miejsca pytam „Nagraj mimo to / Anuluj”.
+- Nagranie tego, co leci teraz: przez minutę sprawdzam, czy dekoder naprawdę zapisuje plik; jeśli nie – komunikat „Dekoder nie nagrywa … Sprawdź dysk”.
+- „● Nagrywanie” tylko wtedy, gdy dekoder zapisuje plik; wcześniej „● Nagrywanie – dekoder uruchamia…”.
+
+Odtwarzanie, wybór dekodera i odświeżanie ekranu bez zmian.
+
 ## 0.7.1 – 2026-12-19
 
 ### Wygląd

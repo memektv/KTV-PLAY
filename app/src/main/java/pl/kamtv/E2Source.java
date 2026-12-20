@@ -382,8 +382,12 @@ public class E2Source extends Source {
         public long begin, end, eventBegin;
         public int eit, state;
         public boolean zap, disabled;
+        /** The file the box writes to (empty while it has not started writing). */
+        public String file = "";
         /** Waiting 0, about to start 1, running 2, done 3. */
         public boolean running() { return state == 2; }
+        /** Running and really writing a file: without a disk the box shows "running" for a few seconds, with no file. */
+        public boolean recording() { return state == 2 && !zap && !file.isEmpty(); }
     }
 
     /** The box's timers that have not ended yet (done ones are dropped). */
@@ -405,11 +409,103 @@ public class E2Source extends Source {
             t.state = o.optInt("state", 0);
             t.zap = o.optInt("justplay", 0) == 1;
             t.disabled = o.optInt("disabled", 0) == 1;
+            t.file = fileOf(o);
             if (t.state >= 3 || t.end <= now || t.disabled) continue;
+            if (t.title.startsWith(TS_NAME)) continue;   // my timeshift recordings are not the user's timers
             out.add(t);
         }
         Collections.sort(out, (x, y) -> Long.compare(x.begin, y.begin));
         return out;
+    }
+
+    private static String fileOf(JSONObject o) {
+        String f = o.isNull("filename") ? "" : o.optString("filename", "").trim();
+        return "None".equals(f) || "null".equals(f) ? "" : f;
+    }
+
+    /** Before a recording: is there a disk for the box's recordings folder? */
+    public static final class Storage {
+        /** Not null: the box cannot record there (said in Polish). */
+        public String error;
+        /** Not null: little free space left, e.g. "0.6 GB" (the user decides). */
+        public String low;
+    }
+
+    /**
+     * Enigma takes a timer even with no disk: it notices only when the recording should start, shows "running"
+     * for a few seconds and gives up without a file. So I look first: the disks and network shares the box has
+     * mounted, and whether its recordings folder lies on one of them. When I cannot tell, I do not stop anyone.
+     */
+    public Storage storage() {
+        Storage s = new Storage();
+        try {
+            JSONObject info = new JSONObject(api("/api/about", 8000)).optJSONObject("info");
+            if (info == null || !info.has("hdd")) return s;   // an old OpenWebif: I cannot tell
+            JSONArray hdd = info.optJSONArray("hdd"), shares = info.optJSONArray("shares");
+            int nHdd = hdd == null ? 0 : hdd.length(), nShares = shares == null ? 0 : shares.length();
+            String dir = "";
+            try { dir = new JSONObject(api("/api/getlocations", 8000)).optString("default", ""); } catch (Exception ignored) { }
+            if (nHdd == 0 && nShares == 0) {
+                s.error = "Brak dysku w dekoderze – nie ma gdzie nagrywać.";
+                return s;
+            }
+            if (dir.isEmpty()) return s;
+            String d = dir.endsWith("/") ? dir : dir + "/";
+            for (int i = 0; i < nHdd; i++) {
+                JSONObject h = hdd.getJSONObject(i);
+                String m = h.optString("mount", "");
+                if (m.isEmpty()) continue;
+                if (!m.endsWith("/")) m += "/";
+                if (!d.startsWith(m)) continue;
+                double gb = gigabytes(h.optString("free", ""));
+                if (gb >= 0 && gb < 1) s.low = h.optString("free", "");
+                return s;
+            }
+            // Not on a local disk: on a network share it may be fine (I cannot tell which); with none it is not.
+            if (nShares == 0) s.error = "Folder nagrań dekodera (" + dir + ") nie jest na żadnym dysku – nie ma gdzie nagrywać.";
+        } catch (Exception ignored) {
+            // the box did not answer: the timer itself will tell
+        }
+        return s;
+    }
+
+    /** "56.3 GB", "512 MB", "1.2 TB" (also with a comma) in GB; -1 when I cannot read it. */
+    static double gigabytes(String v) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("([0-9]+(?:[.,][0-9]+)?)\\s*([KMGT])B", java.util.regex.Pattern.CASE_INSENSITIVE).matcher(v == null ? "" : v);
+        if (!m.find()) return -1;
+        double n = Double.parseDouble(m.group(1).replace(',', '.'));
+        switch (Character.toUpperCase(m.group(2).charAt(0))) {
+            case 'K': return n / 1024 / 1024;
+            case 'M': return n / 1024;
+            case 'T': return n * 1024;
+            default: return n;
+        }
+    }
+
+    /**
+     * Some seconds after starting a recording of a programme that is on now: did the box really start writing?
+     * 1 yes, -1 no (it gave up or is still retrying long after the start), 0 I cannot tell (not found, no answer).
+     */
+    public int recordingStarted(Channel c, long eventBegin, long addedAt) {
+        try {
+            JSONArray a = new JSONObject(api("/api/timerlist", 8000)).optJSONArray("timers");
+            long now = System.currentTimeMillis() / 1000;
+            String k = c.sref.endsWith(":") ? c.sref : c.sref + ":";
+            for (int i = 0; a != null && i < a.length(); i++) {
+                JSONObject o = a.getJSONObject(i);
+                String r = o.optString("serviceref");
+                if (!(r.endsWith(":") ? r : r + ":").equalsIgnoreCase(k)) continue;
+                long eb = o.optLong("eventbegin", 0);
+                boolean mine = eb != 0 ? eb == eventBegin : o.optLong("begin") <= eventBegin && o.optLong("end") > eventBegin;
+                if (!mine || o.optInt("justplay", 0) == 1) continue;
+                int st = o.optInt("state", 0);
+                boolean file = !fileOf(o).isEmpty();
+                if (file) return 1;                  // writing (or wrote) a file
+                if (st >= 3) return -1;              // ended at once, nothing written
+                return now - addedAt > 40 ? -1 : 0;  // still no file long after the start (OpenPLi keeps retrying)
+            }
+        } catch (Exception ignored) { }
+        return 0;
     }
 
     /**
@@ -451,6 +547,238 @@ public class E2Source extends Source {
     public void deleteRecording(String path) throws Exception {
         JSONObject r = new JSONObject(api("/api/moviedelete?sRef=" + enc("1:0:0:0:0:0:0:0:0:0:" + path), 15000));
         if (!r.optBoolean("result", false)) throw new IOException(boxMessage(r.optString("message")));
+    }
+
+    // ---------------------------------------------------------------- timeshift
+
+    /** Timeshift recordings are named "KTV timeshift <device>", so every device cleans up only its own. */
+    static final String TS_NAME = "KTV timeshift";
+
+    /** A timeshift recording running on the box: its timer and the file it writes. */
+    public static final class TsRec {
+        public String sref, file, name, dir;
+        public long begin, end;
+        /** When the box started writing (elapsedRealtime, ms). */
+        public long startedMs;
+    }
+
+    /** The box's own timeshift settings, which I follow. */
+    public static final class TsConfig {
+        public String dir;
+        /** Seconds on a channel before timeshift starts (the box's "start delay"; 0 = not set). */
+        public int delay;
+        /** Not null: timeshift is not set up on the box (said in Polish). */
+        public String error;
+    }
+
+    /**
+     * The box's timeshift folder and start delay: OpenATV keeps the folder in config.timeshift.path
+     * (/media/hdd/timeshift), OpenPLi in config.usage.timeshift_path (the disk itself). The folder must lie on
+     * a disk the box has mounted, otherwise timeshift is not set up there.
+     */
+    public TsConfig tsConfig() {
+        TsConfig t = new TsConfig();
+        for (String sec : new String[]{"Timeshift", "Usage"}) {
+            try {
+                JSONArray a = new JSONObject(api("/api/config/" + sec, 6000)).optJSONArray("configs");
+                for (int i = 0; a != null && i < a.length(); i++) {
+                    JSONObject c = a.getJSONObject(i);
+                    String path = c.optString("path");
+                    JSONObject d = c.optJSONObject("data");
+                    String v = d == null ? "" : d.optString("current");
+                    if ((path.equals("config.timeshift.path") || path.equals("config.usage.timeshift_path")) && v.startsWith("/") && t.dir == null)
+                        t.dir = dir(v);
+                    if ((path.equals("config.timeshift.startdelay") || path.equals("config.timeshift.startDelay")
+                            || path.equals("config.usage.timeshift_start_delay")) && t.delay == 0) {
+                        try { t.delay = Integer.parseInt(v.trim()); } catch (Exception ignored) { }
+                    }
+                }
+            } catch (Exception ignored) { }
+            if (t.dir != null) break;
+        }
+        if (t.dir == null) {
+            t.error = "W Enigmie nie ustawiono timeshiftu – ustaw ścieżkę zapisu w dekoderze (Menu → Ustawienia → Timeshift).";
+            return t;
+        }
+        try {
+            JSONObject info = new JSONObject(api("/api/about", 8000)).optJSONObject("info");
+            JSONArray hdd = info == null ? null : info.optJSONArray("hdd");
+            if (hdd != null) {
+                boolean onDisk = false;
+                for (int i = 0; i < hdd.length(); i++) {
+                    String m = hdd.getJSONObject(i).optString("mount", "");
+                    if (!m.isEmpty() && t.dir.startsWith(m.endsWith("/") ? m : m + "/")) onDisk = true;
+                }
+                if (hdd.length() == 0) t.error = "Brak dysku w dekoderze – timeshift nie ma gdzie nagrywać.";
+                else if (!onDisk) t.error = "Ścieżka timeshiftu w Enigmie (" + t.dir + ") nie jest na dysku dekodera – popraw ją w Menu → Ustawienia → Timeshift.";
+            }
+        } catch (Exception ignored) { }   // an old OpenWebif: I cannot tell
+        return t;
+    }
+
+    private String tsDir() {
+        TsConfig t = tsConfig();
+        return t.dir != null ? t.dir : "/media/hdd/timeshift/";
+    }
+
+    /**
+     * Starts recording this channel on the box (its own disk, its timeshift folder) and waits until the box
+     * writes the file. Null when the box cannot (no disk, no tuner). The timer ends after TS_SPAN unless I
+     * extend it (extendTimeshift) while watching: if the app dies, the box stops on its own soon after.
+     */
+    public TsRec startTimeshift(Channel c, String device, TsData.Alive wanted) throws Exception {
+        long now = System.currentTimeMillis() / 1000;
+        TsRec r = new TsRec();
+        r.sref = c.sref;
+        r.begin = now;
+        r.end = now + TS_SPAN;
+        String name = TS_NAME + " " + device;
+        r.name = name;
+        r.dir = tsDir();
+        JSONObject res = new JSONObject(api("/api/timeradd?sRef=" + enc(c.sref) + "&begin=" + r.begin + "&end=" + r.end
+                + "&name=" + enc(name) + "&description=&justplay=0&afterevent=0&disabled=0&autoadjust=0&dirname=" + enc(r.dir), 8000));
+        if (!res.optBoolean("result", false)) throw new IOException(boxMessage(res.optString("message")));
+        long until = android.os.SystemClock.elapsedRealtime() + 12_000;
+        while (android.os.SystemClock.elapsedRealtime() < until) {
+            if (!wanted.alive()) { deleteQuietly(r); return null; }   // the channel was changed meanwhile
+            JSONArray a = new JSONObject(api("/api/timerlist", 8000)).optJSONArray("timers");
+            for (int i = 0; a != null && i < a.length(); i++) {
+                JSONObject o = a.getJSONObject(i);
+                if (!name.equals(unescape(o.optString("name")).trim()) || o.optLong("begin") != r.begin) continue;
+                String f = fileOf(o);
+                if (!f.isEmpty()) {
+                    r.file = f.endsWith(".ts") ? f : f + ".ts";
+                    r.startedMs = android.os.SystemClock.elapsedRealtime();
+                    return r;
+                }
+                if (o.optInt("state", 0) >= 3) { deleteQuietly(r); return null; }   // gave up (no disk)
+            }
+            Thread.sleep(700);
+        }
+        deleteQuietly(r);
+        return null;
+    }
+
+    /** How long a timeshift timer runs without being extended (s). */
+    public static final long TS_SPAN = 15 * 60;
+
+    /**
+     * Pushes the end of a running timeshift timer to TS_SPAN from now. I call it every few minutes while the
+     * channel is on, so the box keeps recording only as long as somebody watches.
+     */
+    public boolean extendTimeshift(TsRec r) {
+        if (r == null) return false;
+        long end = System.currentTimeMillis() / 1000 + TS_SPAN;
+        try {
+            JSONObject res = new JSONObject(api("/api/timerchange?sRef=" + enc(r.sref) + "&begin=" + r.begin + "&end=" + end
+                    + "&name=" + enc(r.name == null ? TS_NAME : r.name) + "&description=&justplay=0&afterevent=0&disabled=0&autoadjust=0"
+                    + (r.dir == null ? "" : "&dirname=" + enc(r.dir))
+                    + "&channelOld=" + enc(r.sref) + "&beginOld=" + r.begin + "&endOld=" + r.end, 8000));
+            if (res.optBoolean("result", false)) { r.end = end; return true; }
+            KamLog.i("ts", "timeshift not extended: " + res.optString("message"));
+        } catch (Exception e) {
+            KamLog.i("ts", "timeshift not extended: " + e.getMessage());
+        }
+        return false;
+    }
+
+    private void deleteQuietly(TsRec r) {
+        try { api("/api/timerdelete?sRef=" + enc(r.sref) + "&begin=" + r.begin + "&end=" + r.end, 8000); } catch (Exception ignored) { }
+    }
+
+    /**
+     * Stops a timeshift recording and waits until the box has really closed it. The file is removed later
+     * (removeTimeshiftFile): deleting it at the same moment as the box stops writing and zaps to another
+     * channel once froze Enigma.
+     */
+    public void stopTimeshift(TsRec r) {
+        if (r == null) return;
+        deleteQuietly(r);
+        long until = android.os.SystemClock.elapsedRealtime() + 4000;
+        while (android.os.SystemClock.elapsedRealtime() < until) {
+            boolean gone = true;
+            try {
+                JSONArray a = new JSONObject(api("/api/timerlist", 4000)).optJSONArray("timers");
+                for (int i = 0; a != null && i < a.length(); i++) {
+                    JSONObject o = a.getJSONObject(i);
+                    if (o.optLong("begin") == r.begin && r.sref.equals(o.optString("serviceref"))
+                            && unescape(o.optString("name")).trim().startsWith(TS_NAME)) {
+                        gone = false;
+                        r.end = o.optLong("end", r.end);   // the box's own end, should an extension have got lost
+                    }
+                }
+            } catch (Exception e) {
+                return;
+            }
+            if (gone) break;
+            deleteQuietly(r);
+            try { Thread.sleep(400); } catch (InterruptedException e) { return; }
+        }
+        try { Thread.sleep(1000); } catch (InterruptedException ignored) { }   // the box closes the file
+    }
+
+    /** Removes a stopped timeshift recording's file for good (not into the box's waste bin). */
+    public void removeTimeshiftFile(TsRec r) {
+        if (r == null || r.file == null) return;
+        for (int i = 0; i < 3; i++) {
+            try {
+                JSONObject res = new JSONObject(api("/api/moviedelete?force=1&sRef=" + enc("1:0:0:0:0:0:0:0:0:0:" + r.file), 15000));
+                if (res.optBoolean("result", false)) return;
+            } catch (Exception ignored) { }
+            try { Thread.sleep(800); } catch (InterruptedException e) { return; }
+        }
+    }
+
+    /**
+     * Leftovers of this device (the app was closed hard, the power went off): its timeshift timers and
+     * files are removed. Other devices' timeshift is left alone.
+     */
+    public void cleanupTimeshift(String device) {
+        String name = TS_NAME + " " + device;
+        try {
+            JSONArray a = new JSONObject(api("/api/timerlist", 8000)).optJSONArray("timers");
+            for (int i = 0; a != null && i < a.length(); i++) {
+                JSONObject o = a.getJSONObject(i);
+                if (!name.equals(unescape(o.optString("name")).trim())) continue;
+                api("/api/timerdelete?sRef=" + enc(o.optString("serviceref")) + "&begin=" + o.optLong("begin") + "&end=" + o.optLong("end"), 8000);
+            }
+        } catch (Exception ignored) { }
+        try {
+            JSONArray m = new JSONObject(api("/api/movielist?dirname=" + enc(tsDir()), 15000)).optJSONArray("movies");
+            for (int i = 0; m != null && i < m.length(); i++) {
+                String f = m.getJSONObject(i).optString("filename");
+                if (!f.contains(" - " + name)) continue;
+                api("/api/moviedelete?force=1&sRef=" + enc("1:0:0:0:0:0:0:0:0:0:" + f), 15000);
+            }
+        } catch (Exception ignored) { }
+    }
+
+    /** How many bytes of the file the box has written so far (-1: cannot tell). */
+    public long fileSize(String path) {
+        java.net.HttpURLConnection c = null;
+        try {
+            c = Net.open(fileUrl(path), auth, 4000);
+            c.setRequestProperty("Range", "bytes=0-0");
+            String cr = c.getResponseCode() == 206 ? c.getHeaderField("Content-Range") : null;
+            if (cr != null && cr.contains("/")) return Long.parseLong(cr.substring(cr.lastIndexOf('/') + 1).trim());
+            long n = c.getContentLengthLong();
+            return c.getResponseCode() == 200 ? n : -1;
+        } catch (Exception e) {
+            return -1;
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
+    /** Headers for the box's own files (the box's password, never sent anywhere else). */
+    public Map<String, String> fileHeaders() {
+        String b = auth.basic();
+        return b == null ? Collections.emptyMap() : Collections.singletonMap("Authorization", b);
+    }
+
+    /** The box's web address of a file on its disk (byte ranges work, so any point of it can be read). */
+    public String fileUrl(String path) throws IOException {
+        return base() + "/file?file=" + enc(path).replace("+", "%20");
     }
 
     /** The box answers in its own language (often English): the usual cases in Polish, the rest as it is. */
@@ -544,7 +872,7 @@ public class E2Source extends Source {
                 JSONObject o = m.getJSONObject(i);
                 Rec r = new Rec();
                 r.path = o.optString("filename");
-                if (r.path.isEmpty() || found.containsKey(r.path)) continue;
+                if (r.path.isEmpty() || found.containsKey(r.path) || r.path.contains(" - " + TS_NAME)) continue;
                 r.title = unescape(o.optString("eventname")).trim();
                 if (r.title.isEmpty()) r.title = o.optString("filename_stripped");
                 r.channel = unescape(o.optString("servicename")).trim();

@@ -87,7 +87,7 @@ public class EpgView extends View {
                 long t = timeAt(e.getX());
                 if (r < 0 || t < 0) return true;
                 Channel.Epg hit = eventAt(r, t);
-                if (r == row && hit != null && hit == sel) { host.onPick(row, sel); return true; }
+                if (r == row && hit == sel) { host.onPick(row, sel); return true; }   // also an empty slot: switch to the channel
                 row = r;
                 cursor = Math.max(t, minStart());
                 select(hit);
@@ -216,8 +216,28 @@ public class EpgView extends View {
 
     Channel.Epg eventAt(int r, long t) {
         if (ch == null || r < 0 || r >= ch.size()) return null;
-        for (Channel.Epg e : ch.get(r).events) if (e.begin <= t && t < e.end()) return e;
+        for (Channel.Epg e : evs(ch.get(r))) if (e.begin <= t && t < e.end()) return e;
         return null;
+    }
+
+    /**
+     * The programmes of a channel. When the box gave the guide nothing for it (it often learns a channel's
+     * programme only once its tuner was on that transponder), I show at least "now" and "next" that the
+     * channel list already has, so the list and the guide never disagree.
+     */
+    private static List<Channel.Epg> evs(Channel c) {
+        if (!c.events.isEmpty() || (c.now == null && c.next == null)) return c.events;
+        List<Channel.Epg> l = new java.util.ArrayList<>(2);
+        if (c.now != null) l.add(c.now);
+        if (c.next != null && (c.now == null || c.next.begin >= c.now.end())) l.add(c.next);
+        return l;
+    }
+
+    /** The host changed what a row knows (asked again, a fallback appeared): ask and draw anew. */
+    public void refresh() {
+        requestNeeded();
+        if (row >= 0 && sel == null && ch != null && row < ch.size()) select(eventAt(row, Math.max(cursor, viewStart)));
+        invalidate();
     }
 
     private int rowAt(float y) {
@@ -257,7 +277,7 @@ public class EpgView extends View {
     }
 
     private void moveTime(int d) {
-        List<Channel.Epg> ev = ch.get(row).events;
+        List<Channel.Epg> ev = evs(ch.get(row));
         int idx = sel == null ? -1 : ev.indexOf(sel);
         if (idx >= 0) {
             int ti = idx + d;
@@ -347,7 +367,7 @@ public class EpgView extends View {
 
             // Programmes.
             boolean any = false;
-            for (Channel.Epg e : c.events) {
+            for (Channel.Epg e : evs(c)) {
                 if (e.end() <= t0 || e.begin >= t1) continue;
                 any = true;
                 float x1 = gx + Math.max(0, e.begin - t0) * pxPerSec + dp(2);

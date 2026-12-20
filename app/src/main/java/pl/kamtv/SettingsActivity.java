@@ -123,6 +123,14 @@ public class SettingsActivity extends Screen {
                 false, sec, v -> { SubStyle.setSize(this, (SubStyle.size(this) + 1) % SubStyle.SCALES.length); value(v, SubStyle.NAMES[SubStyle.size(this)]); }));
         fill(row, 2);
 
+        // ---- TIMESHIFT (Enigma2 only: the box records the channel to its own disk)
+        sec = section("TIMESHIFT");
+        row = row(84);
+        add(row, tile("ts", R.drawable.ic_rec_pause, "Timeshift (Enigma2)", tsValue(),
+                "Dekoder nagrywa oglądany kanał na swój dysk: ◀ cofa, ▶ przewija, pauza zatrzymuje obraz. Gdy wyłączone, ◀ ▶ przełączają kanały. Ustawienia timeshiftu (ścieżka zapisu, opóźnienie startu) ustaw w Enigmie: Menu → Ustawienia → Timeshift. Wymaga dysku w dekoderze.",
+                false, sec, this::toggleTimeshift));
+        fill(row, 2);
+
         // ---- POMOC
         sec = section("POMOC");
         row = row(84);
@@ -307,6 +315,40 @@ public class SettingsActivity extends Screen {
         } catch (Exception e) {
             return "";
         }
+    }
+
+    private String tsValue() { return Timeshift.enabled(this) ? "WŁĄCZONY" : "WYŁĄCZONY"; }
+
+    /** On only when an Enigma2 box has a disk to record on; off at once. */
+    private void toggleTimeshift(View tile) {
+        if (Timeshift.enabled(this)) {
+            Timeshift.setEnabled(this, false);
+            value(tile, tsValue());
+            return;
+        }
+        List<Profile> e2 = new java.util.ArrayList<>();
+        for (Profile p : ProfileStore.load(this)) if (!p.isIptv() && !p.isTvh()) e2.add(p);
+        if (e2.isEmpty()) { value(tile, "tylko dla dekodera Enigma2"); return; }
+        value(tile, "sprawdzam dysk dekodera…");
+        new Thread(() -> {
+            String err = null;
+            for (Profile p : e2) {
+                E2Source.TsConfig s = new E2Source(p).tsConfig();
+                if (s.error == null) { err = null; break; }
+                err = s.error;
+            }
+            final String why = err;
+            tile.post(() -> {
+                if (why != null) {
+                    value(tile, "nie włączono – ustaw timeshift w Enigmie");
+                    new android.app.AlertDialog.Builder(tile.getContext()).setTitle("Timeshift nie został włączony")
+                            .setMessage(why).setPositiveButton("OK", null).show();
+                    return;
+                }
+                Timeshift.setEnabled(this, true);
+                value(tile, tsValue());
+            });
+        }).start();
     }
 
     private String rateValue() { return DisplayRate.enabled(this) ? "WŁĄCZONE" : "WYŁĄCZONE"; }
